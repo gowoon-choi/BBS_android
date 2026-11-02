@@ -10,6 +10,7 @@ import com.gowoon.common.base.UiEvent
 import com.gowoon.common.base.UiState
 import com.gowoon.common.util.FirebaseAnalyticsUtil
 import com.gowoon.domain.usecase.ondevice.GetAiRecommendModeUseCase
+import com.gowoon.domain.usecase.ondevice.GetOnDeviceAiStatusUseCase
 import com.gowoon.domain.usecase.ondevice.RecommendCategoryUseCase
 import com.gowoon.domain.usecase.ondevice.RefreshOnDeviceAiStatusUseCase
 import com.gowoon.domain.usecase.ondevice.StartOnDeviceAiDownloadUseCase
@@ -21,6 +22,7 @@ import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.getTitle
 import com.gowoon.record.navigation.RecordInputNavigationRoute
 import com.gowoon.record.recommend.CategoryRecommendationController
+import com.gowoon.record.recommend.awaitEntryRecommendMode
 import com.gowoon.record.recommend.recommendOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
@@ -32,6 +34,7 @@ class RecordInputViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val json: Json,
     private val getAiRecommendModeUseCase: GetAiRecommendModeUseCase,
+    private val getOnDeviceAiStatusUseCase: GetOnDeviceAiStatusUseCase,
     private val refreshOnDeviceAiStatusUseCase: RefreshOnDeviceAiStatusUseCase,
     private val startOnDeviceAiDownloadUseCase: StartOnDeviceAiDownloadUseCase,
     private val warmUpOnDeviceAiUseCase: WarmUpOnDeviceAiUseCase,
@@ -113,26 +116,30 @@ class RecordInputViewModel @Inject constructor(
     }
 
     private fun observeRecommendMode() {
+        // 상태 재확인은 진입을 막지 않도록 병렬로 진행한다.
+        viewModelScope.launch { refreshOnDeviceAiStatusUseCase() }
         viewModelScope.launch {
-            refreshOnDeviceAiStatusUseCase()
-            var isEntry = true
+            val entryMode = awaitEntryRecommendMode(
+                status = getOnDeviceAiStatusUseCase(),
+                mode = getAiRecommendModeUseCase()
+            )
+            setState(
+                currentState.copy(
+                    recommendMode = entryMode,
+                    entryRecommendAvailable = entryMode == AiRecommendMode.AVAILABLE,
+                    // 추천을 쓸 수 없는 기기는 기존처럼 카테고리부터 선택한다.
+                    showCategoryDialog = entryMode == AiRecommendMode.DISABLED && currentState.category == null,
+                    entryModeResolved = true
+                )
+            )
+            if (entryMode == AiRecommendMode.AVAILABLE) launch { warmUpOnDeviceAiUseCase() }
             getAiRecommendModeUseCase().collect { mode ->
-                recommendationController.enabled = mode == AiRecommendMode.AVAILABLE
-                if (isEntry) {
-                    isEntry = false
-                    setState(
-                        currentState.copy(
-                            recommendMode = mode,
-                            entryRecommendAvailable = mode == AiRecommendMode.AVAILABLE,
-                            // 추천을 쓸 수 없는 기기는 기존처럼 카테고리부터 선택한다.
-                            showCategoryDialog = mode == AiRecommendMode.DISABLED && currentState.category == null,
-                            entryModeResolved = true
-                        )
-                    )
-                    if (mode == AiRecommendMode.AVAILABLE) launch { warmUpOnDeviceAiUseCase() }
-                } else {
-                    setState(currentState.copy(recommendMode = mode))
-                }
+                recommendationController.updateEnabled(
+                    enabled = mode == AiRecommendMode.AVAILABLE,
+                    type = currentState.type,
+                    text = currentState.memo.text.toString()
+                )
+                setState(currentState.copy(recommendMode = mode))
             }
         }
     }

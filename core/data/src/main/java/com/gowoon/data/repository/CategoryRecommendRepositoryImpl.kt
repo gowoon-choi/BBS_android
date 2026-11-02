@@ -44,6 +44,8 @@ class CategoryRecommendRepositoryImpl internal constructor(
     override suspend fun refreshStatus() {
         if (downloadJob?.isActive == true) return
         val newStatus = fetchStatus()
+        // 확인하는 사이 다운로드가 시작됐다면 이전 상태로 덮어쓰지 않는다.
+        if (downloadJob?.isActive == true) return
         status.value = newStatus
         // 다른 경로로 이미 다운로드 중이면 완료 시점을 알기 위해 진행 상황을 구독한다.
         if (newStatus == OnDeviceAiStatus.DOWNLOADING) startDownload()

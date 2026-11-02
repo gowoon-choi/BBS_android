@@ -7,6 +7,7 @@ import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.GoodCategory
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestScope
@@ -22,6 +23,7 @@ class CategoryRecommendRepositoryImplTest {
         var output: String = "HEALING"
     ) : PromptGenerator {
         var checkError: Exception? = null
+        var checkGate: CompletableDeferred<Unit>? = null
         var generateError: Exception? = null
         var downloadCalls = 0
         var generateCalls = 0
@@ -29,7 +31,9 @@ class CategoryRecommendRepositoryImplTest {
 
         override suspend fun checkAvailability(): PromptModelAvailability {
             checkError?.let { throw it }
-            return availability
+            val result = availability
+            checkGate?.await()
+            return result
         }
 
         override fun download(): Flow<ModelDownloadUpdate> = flow {
@@ -124,5 +128,19 @@ class CategoryRecommendRepositoryImplTest {
         val repository = repository(generator)
         assertNull(repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
         assertEquals(0, generator.generateCalls)
+    }
+
+    @Test
+    fun staleRefresh_doesNotOverwriteStartedDownload() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        generator.checkGate = CompletableDeferred()
+        val refresh = async { repository.refreshStatus() }
+        runCurrent()
+        repository.startDownload()
+        runCurrent()
+        generator.checkGate?.complete(Unit)
+        refresh.await()
+        assertEquals(OnDeviceAiStatus.DOWNLOADING, repository.getStatus().value)
     }
 }

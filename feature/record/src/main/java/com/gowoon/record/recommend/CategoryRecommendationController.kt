@@ -40,6 +40,13 @@ internal class CategoryRecommendationController(
         infer(type, text)
     }
 
+    /** 추천을 쓸 수 없다가 쓸 수 있게 되면(예: 다운로드 완료) 이미 작성한 내용으로 바로 추론한다. */
+    fun updateEnabled(enabled: Boolean, type: ConsumptionType, text: String) {
+        val becameEnabled = !this.enabled && enabled
+        this.enabled = enabled
+        if (becameEnabled) onKeyboardClosed(type, text)
+    }
+
     fun onManualSelected() {
         finished = true
         debounceJob?.cancel()

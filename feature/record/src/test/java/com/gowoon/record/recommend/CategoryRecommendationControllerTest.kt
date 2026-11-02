@@ -148,4 +148,18 @@ class CategoryRecommendationControllerTest {
         runCurrent()
         assertEquals(1, recorder.requests.size)
     }
+
+    @Test
+    fun becomingEnabled_infersImmediatelyWithCurrentMemo() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder, enabled = false)
+        controller.onMemoChanged(type, longText)
+        waitDebounce()
+        controller.updateEnabled(true, type, longText)
+        runCurrent()
+        assertEquals(listOf(longText), recorder.requests)
+        controller.updateEnabled(true, type, longText)
+        runCurrent()
+        assertEquals(1, recorder.requests.size)
+    }
 }
