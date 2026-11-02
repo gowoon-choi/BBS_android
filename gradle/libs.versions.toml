@@ -25,7 +25,7 @@ exoPlayer = "1.7.1"
 # kotlin
 kotlin = "2.3.21"
 kotlinxSerialization = "1.8.0"
-coroutine = "1.10.1"
+coroutine = "1.11.0"
 
 # google
 googleServices = "4.4.2"
@@ -54,6 +54,7 @@ napier = "2.7.1"
 physicsLayout = "0.4.1"
 lottie = "6.5.0"
 coil = "3.2.0"
+mlKitGenAiPrompt = "1.0.0-beta4"
 
 [libraries]
 # androidX
@@ -91,6 +92,7 @@ androidx-media-exoplayer = { group = "androidx.media3", name = "media3-exoplayer
 # kotlin
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 kotlinx-coroutine-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutine" }
+kotlinx-coroutine-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutine" }
 
 # google
 ## hilt
@@ -130,6 +132,7 @@ lottie-compose = { group = "com.airbnb.android", name = "lottie-compose", versio
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 coil-gif = { group = "io.coil-kt.coil3", name = "coil-gif", version.ref = "coil" }
+mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlKitGenAiPrompt" }
 
 # gradle plugin
 android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
