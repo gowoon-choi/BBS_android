@@ -1,0 +1,128 @@
+package com.gowoon.data.repository
+
+import com.gowoon.genai.ModelDownloadUpdate
+import com.gowoon.genai.PromptGenerator
+import com.gowoon.genai.PromptModelAvailability
+import com.gowoon.model.ondevice.OnDeviceAiStatus
+import com.gowoon.model.record.ConsumptionType
+import com.gowoon.model.record.GoodCategory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class CategoryRecommendRepositoryImplTest {
+    private class FakePromptGenerator(
+        var availability: PromptModelAvailability = PromptModelAvailability.AVAILABLE,
+        var output: String = "HEALING"
+    ) : PromptGenerator {
+        var checkError: Exception? = null
+        var generateError: Exception? = null
+        var downloadCalls = 0
+        var generateCalls = 0
+        val downloadGate = CompletableDeferred<ModelDownloadUpdate>()
+
+        override suspend fun checkAvailability(): PromptModelAvailability {
+            checkError?.let { throw it }
+            return availability
+        }
+
+        override fun download(): Flow<ModelDownloadUpdate> = flow {
+            downloadCalls++
+            emit(ModelDownloadUpdate.Started)
+            val result = downloadGate.await()
+            if (result == ModelDownloadUpdate.Completed) availability = PromptModelAvailability.AVAILABLE
+            emit(result)
+        }
+
+        override suspend fun warmUp() = Unit
+
+        override suspend fun generate(prompt: String): String {
+            generateCalls++
+            generateError?.let { throw it }
+            return output
+        }
+    }
+
+    private fun TestScope.repository(generator: FakePromptGenerator) =
+        CategoryRecommendRepositoryImpl(generator, backgroundScope).also { runCurrent() }
+
+    @Test
+    fun refreshStatus_mapsGeneratorAvailability() = runTest {
+        val repository = repository(FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE))
+        assertEquals(OnDeviceAiStatus.DOWNLOADABLE, repository.getStatus().value)
+    }
+
+    @Test
+    fun refreshStatus_exception_setsError() = runTest {
+        val generator = FakePromptGenerator().apply { checkError = IllegalStateException() }
+        val repository = repository(generator)
+        assertEquals(OnDeviceAiStatus.ERROR, repository.getStatus().value)
+    }
+
+    @Test
+    fun startDownload_isIdempotentWhileDownloading() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        repository.startDownload()
+        repository.startDownload()
+        runCurrent()
+        assertEquals(1, generator.downloadCalls)
+        assertEquals(OnDeviceAiStatus.DOWNLOADING, repository.getStatus().value)
+    }
+
+    @Test
+    fun startDownload_completed_refreshesToAvailable() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        repository.startDownload()
+        runCurrent()
+        generator.downloadGate.complete(ModelDownloadUpdate.Completed)
+        runCurrent()
+        assertEquals(OnDeviceAiStatus.AVAILABLE, repository.getStatus().value)
+    }
+
+    @Test
+    fun startDownload_failed_revertsToDownloadable() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        repository.startDownload()
+        runCurrent()
+        generator.downloadGate.complete(ModelDownloadUpdate.Failed("fail"))
+        runCurrent()
+        assertEquals(OnDeviceAiStatus.DOWNLOADABLE, repository.getStatus().value)
+    }
+
+    @Test
+    fun refreshStatus_downloading_attachesToTrackCompletion() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADING)
+        val repository = repository(generator)
+        assertEquals(1, generator.downloadCalls)
+        generator.downloadGate.complete(ModelDownloadUpdate.Completed)
+        runCurrent()
+        assertEquals(OnDeviceAiStatus.AVAILABLE, repository.getStatus().value)
+    }
+
+    @Test
+    fun recommend_parsesGeneratorOutput() = runTest {
+        val generator = FakePromptGenerator(output = "HEALING")
+        val repository = repository(generator)
+        assertEquals(GoodCategory.HEALING, repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
+
+        generator.generateError = IllegalStateException()
+        assertNull(repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
+    }
+
+    @Test
+    fun recommend_whenNotAvailable_returnsNullWithoutCalling() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        assertNull(repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
+        assertEquals(0, generator.generateCalls)
+    }
+}

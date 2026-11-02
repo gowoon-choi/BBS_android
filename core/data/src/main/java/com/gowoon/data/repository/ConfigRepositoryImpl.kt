@@ -108,6 +108,34 @@ class ConfigRepositoryImpl @Inject constructor(
             Result.Error(message = e.message)
         }
 
+    override suspend fun getAiRecommendEnabled(): Flow<Result<Boolean>> =
+        try {
+            configDataSource.getAiRecommendEnabled().map { Result.Success(it) }
+        } catch (e: Exception) {
+            flow { emit(Result.Error(message = e.message)) }
+        }
+
+    override suspend fun setAiRecommendEnabled(enabled: Boolean): Result<Unit> =
+        try {
+            Result.Success(configDataSource.setAiRecommendEnabled(enabled))
+        } catch (e: Exception) {
+            Result.Error(message = e.message)
+        }
+
+    override suspend fun getAiRecommendGuideState(): Flow<Result<Boolean>> =
+        try {
+            configDataSource.getAiRecommendGuideState().map { Result.Success(it) }
+        } catch (e: Exception) {
+            flow { emit(Result.Error(message = e.message)) }
+        }
+
+    override suspend fun setAiRecommendGuideState(state: Boolean): Result<Unit> =
+        try {
+            Result.Success(configDataSource.setAiRecommendGuideState(state))
+        } catch (e: Exception) {
+            Result.Error(message = e.message)
+        }
+
 //    override suspend fun getBgmPlayState(): Flow<Result<Boolean>> = try {
 //        configDataSource.getBgmPlayStatus().map { Result.Success(it) }
 //    } catch (e: Exception) {

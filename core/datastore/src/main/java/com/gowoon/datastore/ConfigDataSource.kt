@@ -24,6 +24,8 @@ class ConfigDataSource @Inject constructor(
         private val STAR_BOTTLE_LIST_BANNER = booleanPreferencesKey("star_bottle_list_banner_key")
         private val STAR_BOTTLE_OPEN_SHEET = intPreferencesKey("star_bottle_open_sheet_key")
         private val FORTUNE_GUIDE_SHEET_KEY = booleanPreferencesKey("fortune_guide_sheet_key")
+        private val AI_RECOMMEND_ENABLED_KEY = booleanPreferencesKey("ai_recommend_enabled_key")
+        private val AI_RECOMMEND_GUIDE_KEY = booleanPreferencesKey("ai_recommend_guide_key")
 
         //        private val BGM_PLAY_STATUS = booleanPreferencesKey("bgm_play_status_key")
         private val FORTUNE_LAST_READ_DATE_KEY = stringPreferencesKey("fortune_last_read_date_key")
@@ -94,6 +96,26 @@ class ConfigDataSource @Inject constructor(
     suspend fun setFortuneGuideSheetState(state: Boolean) {
         datastore.edit { preference ->
             preference[FORTUNE_GUIDE_SHEET_KEY] = state
+        }
+    }
+
+    fun getAiRecommendEnabled(): Flow<Boolean> = datastore.data.map { preference ->
+        preference[AI_RECOMMEND_ENABLED_KEY] ?: true
+    }
+
+    suspend fun setAiRecommendEnabled(enabled: Boolean) {
+        datastore.edit { preference ->
+            preference[AI_RECOMMEND_ENABLED_KEY] = enabled
+        }
+    }
+
+    fun getAiRecommendGuideState(): Flow<Boolean> = datastore.data.map { preference ->
+        preference[AI_RECOMMEND_GUIDE_KEY] ?: true
+    }
+
+    suspend fun setAiRecommendGuideState(state: Boolean) {
+        datastore.edit { preference ->
+            preference[AI_RECOMMEND_GUIDE_KEY] = state
         }
     }
 

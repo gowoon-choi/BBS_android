@@ -3,14 +3,24 @@ package com.gowoon.genai
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.TextPart
+import com.google.mlkit.genai.prompt.generateContentRequest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+/** ML Kit SDK 타입을 노출하지 않는 on-device 프롬프트 생성기 */
+interface PromptGenerator {
+    suspend fun checkAvailability(): PromptModelAvailability
+    fun download(): Flow<ModelDownloadUpdate>
+    suspend fun warmUp()
+    suspend fun generate(prompt: String): String
+}
+
 /** Thin adapter that keeps the ML Kit SDK types out of Hilt-enabled feature compile classpaths. */
-class OnDevicePromptGenerator {
+class OnDevicePromptGenerator : PromptGenerator {
     private val model = Generation.getClient()
 
-    suspend fun checkAvailability(): PromptModelAvailability = when (model.checkStatus()) {
+    override suspend fun checkAvailability(): PromptModelAvailability = when (model.checkStatus()) {
         FeatureStatus.AVAILABLE -> PromptModelAvailability.AVAILABLE
         FeatureStatus.DOWNLOADABLE -> PromptModelAvailability.DOWNLOADABLE
         FeatureStatus.DOWNLOADING -> PromptModelAvailability.DOWNLOADING
@@ -18,7 +28,7 @@ class OnDevicePromptGenerator {
         else -> PromptModelAvailability.ERROR
     }
 
-    fun download(): Flow<ModelDownloadUpdate> = model.download().map { status ->
+    override fun download(): Flow<ModelDownloadUpdate> = model.download().map { status ->
         when (status) {
             is DownloadStatus.DownloadStarted -> ModelDownloadUpdate.Started
             is DownloadStatus.DownloadProgress -> ModelDownloadUpdate.Progress(status.totalBytesDownloaded)
@@ -29,8 +39,17 @@ class OnDevicePromptGenerator {
         }
     }
 
-    suspend fun generate(prompt: String): String {
-        val response = model.generateContent(prompt)
+    override suspend fun warmUp() {
+        model.warmup()
+    }
+
+    override suspend fun generate(prompt: String): String {
+        val request = generateContentRequest(TextPart(prompt)) {
+            temperature = 0f
+            topK = 1
+            maxOutputTokens = 10
+        }
+        val response = model.generateContent(request)
         return response.candidates.firstOrNull()?.text.orEmpty()
     }
 }

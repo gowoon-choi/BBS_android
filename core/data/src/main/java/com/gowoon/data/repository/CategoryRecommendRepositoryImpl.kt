@@ -1,0 +1,109 @@
+package com.gowoon.data.repository
+
+import com.gowoon.domain.ondevice.CategoryRecommendPrompt
+import com.gowoon.domain.repository.CategoryRecommendRepository
+import com.gowoon.genai.ModelDownloadUpdate
+import com.gowoon.genai.PromptGenerator
+import com.gowoon.genai.PromptModelAvailability
+import com.gowoon.model.ondevice.OnDeviceAiStatus
+import com.gowoon.model.record.Category
+import com.gowoon.model.record.ConsumptionType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class CategoryRecommendRepositoryImpl internal constructor(
+    private val generator: PromptGenerator,
+    private val scope: CoroutineScope
+) : CategoryRecommendRepository {
+
+    @Inject
+    constructor(generator: PromptGenerator) : this(
+        generator,
+        CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    )
+
+    private val status = MutableStateFlow(OnDeviceAiStatus.CHECKING)
+    private var downloadJob: Job? = null
+
+    init {
+        scope.launch { refreshStatus() }
+    }
+
+    override fun getStatus(): StateFlow<OnDeviceAiStatus> = status.asStateFlow()
+
+    override suspend fun refreshStatus() {
+        if (downloadJob?.isActive == true) return
+        val newStatus = fetchStatus()
+        status.value = newStatus
+        // 다른 경로로 이미 다운로드 중이면 완료 시점을 알기 위해 진행 상황을 구독한다.
+        if (newStatus == OnDeviceAiStatus.DOWNLOADING) startDownload()
+    }
+
+    override fun startDownload() {
+        if (downloadJob?.isActive == true) return
+        status.value = OnDeviceAiStatus.DOWNLOADING
+        downloadJob = scope.launch {
+            try {
+                generator.download().collect { update ->
+                    when (update) {
+                        ModelDownloadUpdate.Completed -> status.value = fetchStatus()
+                        is ModelDownloadUpdate.Failed -> status.value = OnDeviceAiStatus.DOWNLOADABLE
+
+                        else -> Unit
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                status.value = OnDeviceAiStatus.DOWNLOADABLE
+            }
+        }
+    }
+
+    override suspend fun warmUp() {
+        if (status.value != OnDeviceAiStatus.AVAILABLE) return
+        try {
+            generator.warmUp()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // warm up 실패는 추론 시 다시 로드되므로 무시한다.
+        }
+    }
+
+    override suspend fun recommend(type: ConsumptionType, memo: String): Category? {
+        if (status.value != OnDeviceAiStatus.AVAILABLE) return null
+        return try {
+            val output = generator.generate(CategoryRecommendPrompt.build(type, memo))
+            CategoryRecommendPrompt.parse(type, output)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private suspend fun fetchStatus(): OnDeviceAiStatus = try {
+        when (generator.checkAvailability()) {
+            PromptModelAvailability.AVAILABLE -> OnDeviceAiStatus.AVAILABLE
+            PromptModelAvailability.DOWNLOADABLE -> OnDeviceAiStatus.DOWNLOADABLE
+            PromptModelAvailability.DOWNLOADING -> OnDeviceAiStatus.DOWNLOADING
+            PromptModelAvailability.UNAVAILABLE -> OnDeviceAiStatus.UNAVAILABLE
+            PromptModelAvailability.ERROR -> OnDeviceAiStatus.ERROR
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        OnDeviceAiStatus.ERROR
+    }
+}
