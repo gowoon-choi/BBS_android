@@ -1,0 +1,151 @@
+package com.gowoon.record.recommend
+
+import com.gowoon.model.record.Category
+import com.gowoon.model.record.ConsumptionType
+import com.gowoon.model.record.GoodCategory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CategoryRecommendationControllerTest {
+    private val type = ConsumptionType.GOOD
+    private val longText = "퇴근하고 반신욕 했더니 개운했다"
+
+    private class Recorder {
+        val requests = mutableListOf<String>()
+        val recommended = mutableListOf<Category>()
+        var failed = 0
+        var result: Category? = GoodCategory.HEALING
+        var gate: CompletableDeferred<Unit>? = null
+    }
+
+    private fun TestScope.controller(recorder: Recorder, enabled: Boolean = true) =
+        CategoryRecommendationController(
+            scope = backgroundScope,
+            recommend = { _, text ->
+                recorder.requests += text
+                recorder.gate?.await()
+                recorder.result
+            },
+            now = { testScheduler.currentTime },
+            onRecommended = { category, _ -> recorder.recommended += category },
+            onFailed = { recorder.failed++ }
+        ).also { it.enabled = enabled }
+
+    private fun TestScope.waitDebounce() {
+        advanceTimeBy(CategoryRecommendationController.DEBOUNCE_MILLIS + 1)
+        runCurrent()
+    }
+
+    @Test
+    fun belowMinLength_doesNotInfer() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onMemoChanged(type, "가".repeat(CategoryRecommendationController.MIN_MEMO_LENGTH - 1))
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(0, recorder.requests.size)
+    }
+
+    @Test
+    fun debounce_infersOnceAfterPause() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onMemoChanged(type, "가".repeat(10))
+        advanceTimeBy(500)
+        controller.onMemoChanged(type, "가".repeat(11))
+        waitDebounce()
+        assertEquals(listOf("가".repeat(11)), recorder.requests)
+        assertEquals(listOf<Category>(GoodCategory.HEALING), recorder.recommended)
+    }
+
+    @Test
+    fun keyboardClosed_infersImmediately() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(listOf(longText), recorder.requests)
+    }
+
+    @Test
+    fun noReinference_afterSuccess() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        controller.onMemoChanged(type, "")
+        controller.onMemoChanged(type, "$longText 다시 씀")
+        waitDebounce()
+        controller.onKeyboardClosed(type, "$longText 다시 씀")
+        runCurrent()
+        assertEquals(1, recorder.requests.size)
+    }
+
+    @Test
+    fun failure_allowsRetryOnNextTrigger() = runTest {
+        val recorder = Recorder().apply { result = null }
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(1, recorder.failed)
+        recorder.result = GoodCategory.HEALING
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(2, recorder.requests.size)
+        assertEquals(listOf<Category>(GoodCategory.HEALING), recorder.recommended)
+    }
+
+    @Test
+    fun manualSelect_beforeInference_disables() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onMemoChanged(type, longText)
+        controller.onManualSelected()
+        waitDebounce()
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(0, recorder.requests.size)
+    }
+
+    @Test
+    fun lateResultAfterManualSelect_isIgnored() = runTest {
+        val recorder = Recorder().apply { gate = CompletableDeferred() }
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(1, recorder.requests.size)
+        controller.onManualSelected()
+        recorder.gate?.complete(Unit)
+        runCurrent()
+        assertTrue(recorder.recommended.isEmpty())
+    }
+
+    @Test
+    fun disabled_doesNothing() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder, enabled = false)
+        controller.onMemoChanged(type, longText)
+        waitDebounce()
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(0, recorder.requests.size)
+    }
+
+    @Test
+    fun modeBecomesAvailable_enablesTrigger() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder, enabled = false)
+        controller.onMemoChanged(type, longText)
+        waitDebounce()
+        controller.enabled = true
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(1, recorder.requests.size)
+    }
+}

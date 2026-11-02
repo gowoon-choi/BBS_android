@@ -1,0 +1,72 @@
+package com.gowoon.record.recommend
+
+import com.gowoon.model.record.Category
+import com.gowoon.model.record.ConsumptionType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * 기록 내용 기반 카테고리 추천 트리거를 관리한다.
+ * - 최소 글자 수 이상에서 입력이 멈추거나 키보드가 닫히면 추론한다.
+ * - 추천에 성공하거나 사용자가 직접 선택하면 더 이상 추론하지 않는다.
+ */
+internal class CategoryRecommendationController(
+    private val scope: CoroutineScope,
+    private val recommend: suspend (ConsumptionType, String) -> Category?,
+    private val now: () -> Long,
+    private val onRecommended: (category: Category, latencyMillis: Long) -> Unit,
+    private val onFailed: (latencyMillis: Long) -> Unit,
+) {
+    var enabled: Boolean = false
+
+    private var finished = false
+    private var debounceJob: Job? = null
+    private var inferenceJob: Job? = null
+
+    fun onMemoChanged(type: ConsumptionType, text: String) {
+        debounceJob?.cancel()
+        if (!canInfer(text)) return
+        debounceJob = scope.launch {
+            delay(DEBOUNCE_MILLIS)
+            infer(type, text)
+        }
+    }
+
+    fun onKeyboardClosed(type: ConsumptionType, text: String) {
+        debounceJob?.cancel()
+        if (!canInfer(text)) return
+        infer(type, text)
+    }
+
+    fun onManualSelected() {
+        finished = true
+        debounceJob?.cancel()
+        inferenceJob?.cancel()
+    }
+
+    private fun canInfer(text: String): Boolean =
+        enabled && !finished && text.trim().length >= MIN_MEMO_LENGTH && inferenceJob?.isActive != true
+
+    private fun infer(type: ConsumptionType, text: String) {
+        if (!canInfer(text)) return
+        inferenceJob = scope.launch {
+            val startedAt = now()
+            val result = recommend(type, text)
+            val latency = now() - startedAt
+            if (finished) return@launch
+            if (result != null) {
+                finished = true
+                onRecommended(result, latency)
+            } else {
+                onFailed(latency)
+            }
+        }
+    }
+
+    companion object {
+        const val MIN_MEMO_LENGTH = 10
+        const val DEBOUNCE_MILLIS = 1_000L
+    }
+}

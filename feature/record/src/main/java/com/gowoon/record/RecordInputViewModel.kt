@@ -2,38 +2,84 @@ package com.gowoon.record
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.gowoon.common.base.BaseViewModel
 import com.gowoon.common.base.UiEffect
 import com.gowoon.common.base.UiEvent
 import com.gowoon.common.base.UiState
+import com.gowoon.common.util.FirebaseAnalyticsUtil
+import com.gowoon.domain.usecase.ondevice.GetAiRecommendModeUseCase
+import com.gowoon.domain.usecase.ondevice.RecommendCategoryUseCase
+import com.gowoon.domain.usecase.ondevice.RefreshOnDeviceAiStatusUseCase
+import com.gowoon.domain.usecase.ondevice.StartOnDeviceAiDownloadUseCase
+import com.gowoon.domain.usecase.ondevice.WarmUpOnDeviceAiUseCase
+import com.gowoon.model.ondevice.AiRecommendMode
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.Consumption
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.getTitle
 import com.gowoon.record.navigation.RecordInputNavigationRoute
+import com.gowoon.record.recommend.CategoryRecommendationController
+import com.gowoon.record.recommend.recommendOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 
 @HiltViewModel
 class RecordInputViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
-    private val json: Json
+    private val json: Json,
+    private val getAiRecommendModeUseCase: GetAiRecommendModeUseCase,
+    private val refreshOnDeviceAiStatusUseCase: RefreshOnDeviceAiStatusUseCase,
+    private val startOnDeviceAiDownloadUseCase: StartOnDeviceAiDownloadUseCase,
+    private val warmUpOnDeviceAiUseCase: WarmUpOnDeviceAiUseCase,
+    private val recommendCategoryUseCase: RecommendCategoryUseCase
 ) : BaseViewModel<RecordInputState, RecordInputEvent, RecordInputEffect>() {
     override fun createInitialState(): RecordInputState = RecordInputState()
     private val type = savedStateHandle.toRoute<RecordInputNavigationRoute>().type
     private val consumption = savedStateHandle.toRoute<RecordInputNavigationRoute>().consumption
     private val screenType = savedStateHandle.toRoute<RecordInputNavigationRoute>().screenType
 
+    private val recommendationController = CategoryRecommendationController(
+        scope = viewModelScope,
+        recommend = { type, memo -> recommendCategoryUseCase(type, memo) },
+        now = System::currentTimeMillis,
+        onRecommended = ::applyRecommendation,
+        onFailed = { latency -> sendRecommendEvent(result = "fail", latency = latency) }
+    )
+
     init {
         initialState()
+        if (consumption == null) observeRecommendMode()
     }
 
     override fun handleEvent(event: RecordInputEvent) {
         when (event) {
             is RecordInputEvent.OnChangeCategory -> {
+                recommendationController.onManualSelected()
                 setState(currentState.copy(category = event.category))
+            }
+
+            is RecordInputEvent.OnMemoChanged -> {
+                recommendationController.onMemoChanged(currentState.type, event.text)
+            }
+
+            is RecordInputEvent.OnKeyboardClosed -> {
+                recommendationController.onKeyboardClosed(
+                    currentState.type,
+                    currentState.memo.text.toString()
+                )
+            }
+
+            is RecordInputEvent.OnClickDownload -> {
+                FirebaseAnalyticsUtil.sendEvent(
+                    trigger = FirebaseAnalyticsUtil.EventTrigger.CLICK,
+                    eventName = "record_ai_download_button",
+                    GA4GetRecordType()
+                )
+                startOnDeviceAiDownloadUseCase()
             }
 
             is RecordInputEvent.ShowCategoryDialog -> {
@@ -59,10 +105,56 @@ class RecordInputViewModel @Inject constructor(
                 )
             )
         } ?: run {
+            // 카테고리 선택 바텀시트는 추천 가능 여부를 확인한 뒤 결정한다.
             type?.let {
-                setState(currentState.copy(showCategoryDialog = true, type = it))
+                setState(currentState.copy(type = it))
             }
         }
+    }
+
+    private fun observeRecommendMode() {
+        viewModelScope.launch {
+            refreshOnDeviceAiStatusUseCase()
+            var isEntry = true
+            getAiRecommendModeUseCase().collect { mode ->
+                recommendationController.enabled = mode == AiRecommendMode.AVAILABLE
+                if (isEntry) {
+                    isEntry = false
+                    setState(
+                        currentState.copy(
+                            recommendMode = mode,
+                            entryRecommendAvailable = mode == AiRecommendMode.AVAILABLE,
+                            // 추천을 쓸 수 없는 기기는 기존처럼 카테고리부터 선택한다.
+                            showCategoryDialog = mode == AiRecommendMode.DISABLED && currentState.category == null,
+                            entryModeResolved = true
+                        )
+                    )
+                    if (mode == AiRecommendMode.AVAILABLE) launch { warmUpOnDeviceAiUseCase() }
+                } else {
+                    setState(currentState.copy(recommendMode = mode))
+                }
+            }
+        }
+    }
+
+    private fun applyRecommendation(category: Category, latency: Long) {
+        sendRecommendEvent(result = "success", latency = latency, category = category)
+        if (currentState.category != null) return
+        setState(currentState.copy(category = category, recommendedCategory = category))
+    }
+
+    private fun sendRecommendEvent(result: String, latency: Long, category: Category? = null) {
+        FirebaseAnalyticsUtil.sendEvent(
+            trigger = FirebaseAnalyticsUtil.EventTrigger.VIEW,
+            eventName = "record_ai_recommend",
+            params = mutableListOf(
+                GA4GetRecordType(),
+                Pair("result", result),
+                Pair("latency_ms", latency.toString())
+            ).apply {
+                category?.let { add(Pair("category", it.getTitle(currentState.type))) }
+            }
+        )
     }
 
     // 새로 작성시에는 작성된 내용이 있는지, 수정시에는 변경되었는지
@@ -92,6 +184,21 @@ class RecordInputViewModel @Inject constructor(
 
     fun GA4GetRecord(): Pair<String, String> = Pair("record", currentState.memo.text.toString())
 
+    // 추천 수락률 측정용. 수정 모드는 추천 대상이 아니므로 제외한다.
+    fun GA4GetRecommendParams(): List<Pair<String, String>> {
+        if (consumption != null) return emptyList()
+        val final = currentState.category ?: return emptyList()
+        val recommended = currentState.recommendedCategory
+        return listOfNotNull(
+            Pair(
+                "recommend_outcome",
+                recommendOutcome(currentState.entryRecommendAvailable, recommended, final).value
+            ),
+            recommended?.let { Pair("recommended_category", it.getTitle(currentState.type)) },
+            Pair("final_category", final.getTitle(currentState.type))
+        )
+    }
+
 }
 
 data class RecordInputState(
@@ -100,13 +207,27 @@ data class RecordInputState(
     val type: ConsumptionType = ConsumptionType.GOOD,
     val category: Category? = null,
     val memo: TextFieldState = TextFieldState(),
-    val showExitWarningBottomSheet: Boolean = false
-) : UiState
+    val showExitWarningBottomSheet: Boolean = false,
+    val recommendMode: AiRecommendMode = AiRecommendMode.DISABLED,
+    val recommendedCategory: Category? = null,
+    val entryRecommendAvailable: Boolean = false,
+    val entryModeResolved: Boolean = false
+) : UiState {
+    val showAiBadge: Boolean
+        get() = recommendedCategory != null && category == recommendedCategory
+
+    val showDownloadNotice: Boolean
+        get() = originalContent == null && category == null &&
+                (recommendMode == AiRecommendMode.DOWNLOADABLE || recommendMode == AiRecommendMode.DOWNLOADING)
+}
 
 sealed interface RecordInputEvent : UiEvent {
     data class OnChangeCategory(val category: Category) : RecordInputEvent
     data class ShowCategoryDialog(val show: Boolean) : RecordInputEvent
     data class ShowExitWaringBottomSheet(val show: Boolean) : RecordInputEvent
+    data class OnMemoChanged(val text: String) : RecordInputEvent
+    data object OnKeyboardClosed : RecordInputEvent
+    data object OnClickDownload : RecordInputEvent
 }
 
 sealed interface RecordInputEffect : UiEffect {
