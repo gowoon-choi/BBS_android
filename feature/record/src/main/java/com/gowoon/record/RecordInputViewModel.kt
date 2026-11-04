@@ -26,6 +26,7 @@ import com.gowoon.record.recommend.awaitEntryRecommendMode
 import com.gowoon.record.recommend.recommendOutcome
 import com.gowoon.record.recommend.shouldShowCategoryDialogOnEntry
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
@@ -56,7 +57,10 @@ class RecordInputViewModel @Inject constructor(
 
     init {
         initialState()
-        if (consumption == null) observeRecommendMode()
+        if (consumption == null) {
+            observeRecommendMode()
+            logDownloadNoticeShown()
+        }
     }
 
     override fun handleEvent(event: RecordInputEvent) {
@@ -144,6 +148,19 @@ class RecordInputViewModel @Inject constructor(
                 )
                 setState(currentState.copy(recommendMode = mode))
             }
+        }
+    }
+
+    // 다운로드 퍼널(배너 노출 → 버튼 클릭 → 완료)의 분모. 화면당 처음 노출됐을 때 한 번만 남긴다.
+    private fun logDownloadNoticeShown() {
+        viewModelScope.launch {
+            val shown = uiState.first { it.showDownloadNotice }
+            FirebaseAnalyticsUtil.sendEvent(
+                trigger = FirebaseAnalyticsUtil.EventTrigger.VIEW,
+                eventName = "record_ai_download_notice",
+                GA4GetRecordType(),
+                Pair("mode", shown.recommendMode.name.lowercase())
+            )
         }
     }
 

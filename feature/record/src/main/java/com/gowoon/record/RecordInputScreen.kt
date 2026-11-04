@@ -25,9 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -133,19 +131,6 @@ internal fun RecordInputScreen(
     val imeVisible = WindowInsets.isImeVisible
     LaunchedEffect(imeVisible) {
         if (!imeVisible) viewModel.setEvent(RecordInputEvent.OnKeyboardClosed)
-    }
-
-    var downloadNoticeLogged by remember { mutableStateOf(false) }
-    LaunchedEffect(state.showDownloadNotice) {
-        if (state.showDownloadNotice && !downloadNoticeLogged) {
-            downloadNoticeLogged = true
-            FirebaseAnalyticsUtil.sendEvent(
-                trigger = FirebaseAnalyticsUtil.EventTrigger.VIEW,
-                eventName = "record_ai_download_notice",
-                viewModel.GA4GetRecordType(),
-                Pair("mode", state.recommendMode.name.lowercase())
-            )
-        }
     }
 
     BBSScaffold(
