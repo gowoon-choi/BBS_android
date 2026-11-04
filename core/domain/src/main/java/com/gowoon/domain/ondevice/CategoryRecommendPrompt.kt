@@ -31,7 +31,10 @@ object CategoryRecommendPrompt {
         BadCategory.MISS to "잘못 고르거나 판단 실수로 후회한 소비"
     )
 
-    fun build(type: ConsumptionType, memo: String): String {
+    /**
+     * 메모 앞까지([prefix])는 type별로 항상 같아서 prefix caching 대상이 되고, 메모만 매번 달라진다.
+     */
+    fun build(type: ConsumptionType, memo: String): RecommendPrompt {
         val guides: Map<out Category, String> = when (type) {
             ConsumptionType.GOOD -> goodGuides
             ConsumptionType.BAD -> badGuides
@@ -39,7 +42,7 @@ object CategoryRecommendPrompt {
         val categoryLines = activeCategories(type).joinToString("\n") { category ->
             "- ${(category as Enum<*>).name}: ${guides[category].orEmpty()}"
         }
-        return buildString {
+        val prefix = buildString {
             appendLine("너는 소비 회고 기록을 카테고리로 분류하는 도우미야.")
             appendLine("아래 '${type.title} 소비' 카테고리 중 기록에 가장 어울리는 것 하나를 골라.")
             appendLine("반드시 카테고리 코드(영문 대문자) 하나만 출력하고 다른 말은 하지 마.")
@@ -48,8 +51,8 @@ object CategoryRecommendPrompt {
             appendLine(categoryLines)
             appendLine()
             appendLine("[기록]")
-            append(memo)
         }
+        return RecommendPrompt(prefix = prefix, memo = memo)
     }
 
     fun parse(type: ConsumptionType, raw: String): Category? {
@@ -62,4 +65,9 @@ object CategoryRecommendPrompt {
         ConsumptionType.GOOD -> GoodCategory.entries.filterNot { it.deleted }
         ConsumptionType.BAD -> BadCategory.entries.filterNot { it.deleted }
     }
+}
+
+data class RecommendPrompt(val prefix: String, val memo: String) {
+    val fullText: String
+        get() = prefix + memo
 }

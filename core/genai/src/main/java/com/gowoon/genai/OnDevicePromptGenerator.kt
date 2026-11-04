@@ -4,6 +4,7 @@ import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.TextPart
+import com.google.mlkit.genai.prompt.PromptPrefix
 import com.google.mlkit.genai.prompt.generateContentRequest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -13,7 +14,8 @@ interface PromptGenerator {
     suspend fun checkAvailability(): PromptModelAvailability
     fun download(): Flow<ModelDownloadUpdate>
     suspend fun warmUp()
-    suspend fun generate(prompt: String): String
+    /** [prefix]가 있으면 prefix caching으로 보내 반복되는 앞부분의 처리를 재사용한다. */
+    suspend fun generate(prompt: String, prefix: String? = null): String
 }
 
 /** Thin adapter that keeps the ML Kit SDK types out of Hilt-enabled feature compile classpaths. */
@@ -43,8 +45,9 @@ class OnDevicePromptGenerator : PromptGenerator {
         model.warmup()
     }
 
-    override suspend fun generate(prompt: String): String {
+    override suspend fun generate(prompt: String, prefix: String?): String {
         val request = generateContentRequest(TextPart(prompt)) {
+            prefix?.let { promptPrefix = PromptPrefix(it) }
             temperature = 0f
             topK = 1
             maxOutputTokens = 10

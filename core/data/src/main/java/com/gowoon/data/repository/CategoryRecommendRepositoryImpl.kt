@@ -1,6 +1,7 @@
 package com.gowoon.data.repository
 
 import com.gowoon.domain.ondevice.CategoryRecommendPrompt
+import com.gowoon.domain.ondevice.RecommendPrompt
 import com.gowoon.domain.repository.CategoryRecommendRepository
 import com.gowoon.genai.ModelDownloadUpdate
 import com.gowoon.genai.PromptGenerator
@@ -38,6 +39,9 @@ class CategoryRecommendRepositoryImpl internal constructor(
     // downloadJob 확인과 status 쓰기를 하나의 lock 안에서 처리한다.
     private val lock = Any()
     private var downloadJob: Job? = null
+
+    @Volatile
+    private var usePrefixCache = true
 
     init {
         scope.launch { refreshStatus() }
@@ -96,13 +100,33 @@ class CategoryRecommendRepositoryImpl internal constructor(
     override suspend fun recommend(type: ConsumptionType, memo: String): Category? {
         if (status.value != OnDeviceAiStatus.AVAILABLE) return null
         return try {
-            val output = generator.generate(CategoryRecommendPrompt.build(type, memo))
+            val output = generate(CategoryRecommendPrompt.build(type, memo))
             CategoryRecommendPrompt.parse(type, output)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             null
         }
+    }
+
+    /**
+     * prefix caching은 실험 기능이라 일부 기기에서만 동작한다.
+     * prefix 요청이 실패했는데 전체 prompt로는 성공하면 이 기기는 prefix caching을 쓰지 않는다.
+     */
+    private suspend fun generate(prompt: RecommendPrompt): String {
+        if (usePrefixCache) {
+            try {
+                return generator.generate(prompt = prompt.memo, prefix = prompt.prefix)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 전체 prompt로 다시 시도한다.
+            }
+            val output = generator.generate(prompt.fullText)
+            usePrefixCache = false
+            return output
+        }
+        return generator.generate(prompt.fullText)
     }
 
     private suspend fun fetchStatus(): OnDeviceAiStatus = try {

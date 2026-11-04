@@ -1,5 +1,6 @@
 package com.gowoon.data.repository
 
+import com.gowoon.domain.ondevice.CategoryRecommendPrompt
 import com.gowoon.genai.ModelDownloadUpdate
 import com.gowoon.genai.PromptGenerator
 import com.gowoon.genai.PromptModelAvailability
@@ -55,8 +56,13 @@ class CategoryRecommendRepositoryImplTest {
 
         override suspend fun warmUp() = Unit
 
-        override suspend fun generate(prompt: String): String {
+        var prefixError: Exception? = null
+        val requests = mutableListOf<Pair<String?, String>>()
+
+        override suspend fun generate(prompt: String, prefix: String?): String {
             generateCalls++
+            requests += prefix to prompt
+            if (prefix != null) prefixError?.let { throw it }
             generateError?.let { throw it }
             return output
         }
@@ -140,6 +146,31 @@ class CategoryRecommendRepositoryImplTest {
 
         generator.generateError = IllegalStateException()
         assertNull(repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
+    }
+
+    @Test
+    fun recommend_sendsFixedPromptAsPrefixAndMemoAsPrompt() = runTest {
+        val generator = FakePromptGenerator(output = "HEALING")
+        val repository = repository(generator)
+        repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        val (prefix, prompt) = generator.requests.single()
+        assertEquals(CategoryRecommendPrompt.build(ConsumptionType.GOOD, "반신욕 했다").prefix, prefix)
+        assertEquals("반신욕 했다", prompt)
+    }
+
+    @Test
+    fun recommend_prefixFails_retriesWithFullPromptAndStopsUsingPrefix() = runTest {
+        val generator = FakePromptGenerator(output = "HEALING")
+        generator.prefixError = IllegalStateException("prefix caching unsupported")
+        val repository = repository(generator)
+
+        assertEquals(GoodCategory.HEALING, repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
+        val full = CategoryRecommendPrompt.build(ConsumptionType.GOOD, "반신욕 했다").fullText
+        assertEquals(null to full, generator.requests.last())
+
+        generator.requests.clear()
+        repository.recommend(ConsumptionType.GOOD, "책을 샀다")
+        assertEquals(listOf(null to CategoryRecommendPrompt.build(ConsumptionType.GOOD, "책을 샀다").fullText), generator.requests)
     }
 
     @Test
