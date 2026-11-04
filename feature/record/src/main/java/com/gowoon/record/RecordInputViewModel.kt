@@ -127,13 +127,12 @@ class RecordInputViewModel @Inject constructor(
             setState(
                 currentState.copy(
                     recommendMode = entryMode,
-                    entryRecommendAvailable = entryMode == AiRecommendMode.AVAILABLE,
                     showCategoryDialog = shouldShowCategoryDialogOnEntry(
                         entryMode = entryMode,
                         isDialogShown = currentState.showCategoryDialog,
                         category = currentState.category
                     ),
-                    entryModeResolved = true
+                    entryMode = entryMode
                 )
             )
             if (entryMode == AiRecommendMode.AVAILABLE) launch { warmUpOnDeviceAiUseCase() }
@@ -221,9 +220,16 @@ data class RecordInputState(
     val showExitWarningBottomSheet: Boolean = false,
     val recommendMode: AiRecommendMode = AiRecommendMode.DISABLED,
     val recommendedCategory: Category? = null,
-    val entryRecommendAvailable: Boolean = false,
-    val entryModeResolved: Boolean = false
+    // 진입 시점에 정한 추천 모드. null이면 아직 결정 전이다.
+    val entryMode: AiRecommendMode? = null
 ) : UiState {
+    val entryModeResolved: Boolean
+        get() = entryMode != null
+
+    // 추천 수락률(GA)에서 manual/none 구분용. 화면에 있는 동안 바뀌는 recommendMode와 달리 진입 시점 값이다.
+    val entryRecommendAvailable: Boolean
+        get() = entryMode == AiRecommendMode.AVAILABLE
+
     val showAiBadge: Boolean
         get() = recommendedCategory != null && category == recommendedCategory
 
