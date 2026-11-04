@@ -71,6 +71,8 @@ class CategoryRecommendRepositoryImpl internal constructor(
                             else -> Unit
                         }
                     }
+                    // 완료/실패 신호 없이 Flow가 끝난 경우, 시스템의 실제 상태로 맞춘다.
+                    if (status.value == OnDeviceAiStatus.DOWNLOADING) status.value = fetchStatus()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

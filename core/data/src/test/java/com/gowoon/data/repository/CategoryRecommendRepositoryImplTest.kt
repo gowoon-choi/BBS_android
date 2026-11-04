@@ -35,6 +35,7 @@ class CategoryRecommendRepositoryImplTest {
         var downloadCalls = 0
         var generateCalls = 0
         val downloadGate = CompletableDeferred<ModelDownloadUpdate>()
+        var endDownloadWithoutResult = false
 
         override suspend fun checkAvailability(): PromptModelAvailability {
             checkError?.let { throw it }
@@ -46,6 +47,7 @@ class CategoryRecommendRepositoryImplTest {
         override fun download(): Flow<ModelDownloadUpdate> = flow {
             downloadCalls++
             emit(ModelDownloadUpdate.Started)
+            if (endDownloadWithoutResult) return@flow
             val result = downloadGate.await()
             if (result == ModelDownloadUpdate.Completed) availability = PromptModelAvailability.AVAILABLE
             emit(result)
@@ -115,6 +117,17 @@ class CategoryRecommendRepositoryImplTest {
         val repository = repository(generator)
         assertEquals(1, generator.downloadCalls)
         generator.downloadGate.complete(ModelDownloadUpdate.Completed)
+        runCurrent()
+        assertEquals(OnDeviceAiStatus.AVAILABLE, repository.getStatus().value)
+    }
+
+    @Test
+    fun startDownload_flowEndsWithoutResult_resyncsWithSystemStatus() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        generator.endDownloadWithoutResult = true
+        generator.availability = PromptModelAvailability.AVAILABLE
+        repository.startDownload()
         runCurrent()
         assertEquals(OnDeviceAiStatus.AVAILABLE, repository.getStatus().value)
     }
