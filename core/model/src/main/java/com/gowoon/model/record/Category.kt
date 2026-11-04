@@ -43,6 +43,12 @@ fun Category.name(type: ConsumptionType): String = when (type) {
     ConsumptionType.BAD -> (this as BadCategory).name
 }
 
+/** 삭제(deleted)된 카테고리를 제외한, 현재 선택할 수 있는 카테고리 목록 */
+fun ConsumptionType.activeCategories(): List<Category> = when (this) {
+    ConsumptionType.GOOD -> GoodCategory.entries.filterNot { it.deleted }
+    ConsumptionType.BAD -> BadCategory.entries.filterNot { it.deleted }
+}
+
 fun Category.isDeleted(): Boolean = kotlin.runCatching {
     (this as GoodCategory).deleted
 }.getOrElse {

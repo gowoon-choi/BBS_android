@@ -4,6 +4,7 @@ import com.gowoon.model.record.BadCategory
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.GoodCategory
+import com.gowoon.model.record.activeCategories
 
 // TODO 카테고리별 판단 기준(guide) 문구는 초안. 출시 전 기획 검토 필요
 object CategoryRecommendPrompt {
@@ -39,7 +40,7 @@ object CategoryRecommendPrompt {
             ConsumptionType.GOOD -> goodGuides
             ConsumptionType.BAD -> badGuides
         }
-        val categoryLines = activeCategories(type).joinToString("\n") { category ->
+        val categoryLines = type.activeCategories().joinToString("\n") { category ->
             "- ${(category as Enum<*>).name}: ${guides[category].orEmpty()}"
         }
         val prefix = buildString {
@@ -58,12 +59,7 @@ object CategoryRecommendPrompt {
     fun parse(type: ConsumptionType, raw: String): Category? {
         val normalized = raw.trim().filter { it in 'A'..'Z' || it in 'a'..'z' || it == '_' }.uppercase()
         if (normalized.isEmpty()) return null
-        return activeCategories(type).firstOrNull { (it as Enum<*>).name == normalized }
-    }
-
-    private fun activeCategories(type: ConsumptionType): List<Category> = when (type) {
-        ConsumptionType.GOOD -> GoodCategory.entries.filterNot { it.deleted }
-        ConsumptionType.BAD -> BadCategory.entries.filterNot { it.deleted }
+        return type.activeCategories().firstOrNull { (it as Enum<*>).name == normalized }
     }
 }
 

@@ -43,6 +43,7 @@ import com.gowoon.model.record.BadCategory
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.GoodCategory
+import com.gowoon.model.record.activeCategories
 import com.gowoon.model.record.getTitle
 import com.gowoon.model.record.isDeleted
 import com.gowoon.statistics.component.PercentageIndicator
@@ -193,7 +194,7 @@ private fun StatisticsCard(
         )
         when (type) {
             ConsumptionType.GOOD -> {
-                GoodCategory.entries.filterNot { it.deleted }
+                ConsumptionType.GOOD.activeCategories()
                     .sortedByDescending { categoryCounts[it] }
                     .forEach {
                         StatisticsCategoryItem(
@@ -206,7 +207,7 @@ private fun StatisticsCard(
             }
 
             ConsumptionType.BAD -> {
-                BadCategory.entries.filterNot { it.deleted }
+                ConsumptionType.BAD.activeCategories()
                     .sortedByDescending { categoryCounts[it] }
                     .forEach {
                         StatisticsCategoryItem(

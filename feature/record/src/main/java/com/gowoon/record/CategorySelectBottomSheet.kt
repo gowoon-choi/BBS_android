@@ -21,10 +21,9 @@ import com.gowoon.designsystem.component.BottomSheet
 import com.gowoon.designsystem.component.BottomSheetButtonType
 import com.gowoon.designsystem.theme.DonmaniTheme
 import com.gowoon.designsystem.util.noRippleClickable
-import com.gowoon.model.record.BadCategory
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.ConsumptionType
-import com.gowoon.model.record.GoodCategory
+import com.gowoon.model.record.activeCategories
 import com.gowoon.model.record.getTitle
 import com.gowoon.ui.component.CategorySelectChip
 
@@ -69,10 +68,7 @@ private fun CategoryGrid(
         verticalArrangement = Arrangement.spacedBy(24.dp),
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        val items = when (type) {
-            ConsumptionType.GOOD -> GoodCategory.entries.filterNot { it.deleted }
-            ConsumptionType.BAD -> BadCategory.entries.filterNot { it.deleted }
-        }
+        val items = type.activeCategories()
         items(items) {
             CategoryGridItem(
                 type = type,
