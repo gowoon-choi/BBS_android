@@ -3,6 +3,7 @@ package com.gowoon.record.recommend
 import com.gowoon.domain.ondevice.resolveAiRecommendMode
 import com.gowoon.model.ondevice.AiRecommendMode
 import com.gowoon.model.ondevice.OnDeviceAiStatus
+import com.gowoon.model.record.GoodCategory
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,5 +44,25 @@ class EntryRecommendModeTest {
         advanceTimeBy(ENTRY_MODE_TIMEOUT_MILLIS + 1)
         runCurrent()
         assertEquals(AiRecommendMode.DISABLED, result.await())
+    }
+
+    @Test
+    fun entryDecision_keepsSheetOpenedByUser() {
+        AiRecommendMode.entries.forEach { mode ->
+            assertTrue(
+                "mode=$mode",
+                shouldShowCategoryDialogOnEntry(mode, isDialogShown = true, category = null)
+            )
+        }
+    }
+
+    @Test
+    fun entryDecision_opensSheetOnlyForLegacyFlowWithoutCategory() {
+        assertTrue(shouldShowCategoryDialogOnEntry(AiRecommendMode.DISABLED, isDialogShown = false, category = null))
+        assertFalse(shouldShowCategoryDialogOnEntry(AiRecommendMode.AVAILABLE, isDialogShown = false, category = null))
+        assertFalse(shouldShowCategoryDialogOnEntry(AiRecommendMode.DOWNLOADABLE, isDialogShown = false, category = null))
+        assertFalse(
+            shouldShowCategoryDialogOnEntry(AiRecommendMode.DISABLED, isDialogShown = false, category = GoodCategory.HEALING)
+        )
     }
 }

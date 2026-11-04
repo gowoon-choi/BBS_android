@@ -24,6 +24,7 @@ import com.gowoon.record.navigation.RecordInputNavigationRoute
 import com.gowoon.record.recommend.CategoryRecommendationController
 import com.gowoon.record.recommend.awaitEntryRecommendMode
 import com.gowoon.record.recommend.recommendOutcome
+import com.gowoon.record.recommend.shouldShowCategoryDialogOnEntry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -127,8 +128,11 @@ class RecordInputViewModel @Inject constructor(
                 currentState.copy(
                     recommendMode = entryMode,
                     entryRecommendAvailable = entryMode == AiRecommendMode.AVAILABLE,
-                    // 추천을 쓸 수 없는 기기는 기존처럼 카테고리부터 선택한다.
-                    showCategoryDialog = entryMode == AiRecommendMode.DISABLED && currentState.category == null,
+                    showCategoryDialog = shouldShowCategoryDialogOnEntry(
+                        entryMode = entryMode,
+                        isDialogShown = currentState.showCategoryDialog,
+                        category = currentState.category
+                    ),
                     entryModeResolved = true
                 )
             )
