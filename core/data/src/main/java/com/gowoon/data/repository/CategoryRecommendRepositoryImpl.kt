@@ -33,6 +33,10 @@ class CategoryRecommendRepositoryImpl internal constructor(
     )
 
     private val status = MutableStateFlow(OnDeviceAiStatus.CHECKING)
+
+    // refreshStatus(Default/Main)와 startDownload(Main)가 다른 thread에서 호출되므로
+    // downloadJob 확인과 status 쓰기를 하나의 lock 안에서 처리한다.
+    private val lock = Any()
     private var downloadJob: Job? = null
 
     init {
@@ -44,30 +48,34 @@ class CategoryRecommendRepositoryImpl internal constructor(
     override suspend fun refreshStatus() {
         if (downloadJob?.isActive == true) return
         val newStatus = fetchStatus()
-        // 확인하는 사이 다운로드가 시작됐다면 이전 상태로 덮어쓰지 않는다.
-        if (downloadJob?.isActive == true) return
-        status.value = newStatus
+        synchronized(lock) {
+            // 확인하는 사이 다운로드가 시작됐다면 이전 상태로 덮어쓰지 않는다.
+            if (downloadJob?.isActive == true) return
+            status.value = newStatus
+        }
         // 다른 경로로 이미 다운로드 중이면 완료 시점을 알기 위해 진행 상황을 구독한다.
         if (newStatus == OnDeviceAiStatus.DOWNLOADING) startDownload()
     }
 
     override fun startDownload() {
-        if (downloadJob?.isActive == true) return
-        status.value = OnDeviceAiStatus.DOWNLOADING
-        downloadJob = scope.launch {
-            try {
-                generator.download().collect { update ->
-                    when (update) {
-                        ModelDownloadUpdate.Completed -> status.value = fetchStatus()
-                        is ModelDownloadUpdate.Failed -> status.value = OnDeviceAiStatus.DOWNLOADABLE
+        synchronized(lock) {
+            if (downloadJob?.isActive == true) return
+            status.value = OnDeviceAiStatus.DOWNLOADING
+            downloadJob = scope.launch {
+                try {
+                    generator.download().collect { update ->
+                        when (update) {
+                            ModelDownloadUpdate.Completed -> status.value = fetchStatus()
+                            is ModelDownloadUpdate.Failed -> status.value = OnDeviceAiStatus.DOWNLOADABLE
 
-                        else -> Unit
+                            else -> Unit
+                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    status.value = OnDeviceAiStatus.DOWNLOADABLE
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                status.value = OnDeviceAiStatus.DOWNLOADABLE
             }
         }
     }

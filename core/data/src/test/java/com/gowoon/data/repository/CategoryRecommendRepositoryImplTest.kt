@@ -7,6 +7,11 @@ import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.GoodCategory
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -16,6 +21,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 class CategoryRecommendRepositoryImplTest {
     private class FakePromptGenerator(
@@ -142,5 +149,38 @@ class CategoryRecommendRepositoryImplTest {
         generator.checkGate?.complete(Unit)
         refresh.await()
         assertEquals(OnDeviceAiStatus.DOWNLOADING, repository.getStatus().value)
+    }
+
+    @Test
+    fun concurrentRefreshAndStartDownload_neverRevertsToDownloadable() {
+        repeat(STRESS_ITERATIONS) { iteration ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val repository = CategoryRecommendRepositoryImpl(
+                FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE),
+                scope
+            )
+            val start = CountDownLatch(1)
+            val refresher = thread {
+                start.await()
+                runBlocking { repository.refreshStatus() }
+            }
+            val downloader = thread {
+                start.await()
+                repository.startDownload()
+            }
+            start.countDown()
+            refresher.join()
+            downloader.join()
+            assertEquals(
+                "iteration $iteration",
+                OnDeviceAiStatus.DOWNLOADING,
+                repository.getStatus().value
+            )
+            scope.cancel()
+        }
+    }
+
+    private companion object {
+        const val STRESS_ITERATIONS = 20_000
     }
 }
