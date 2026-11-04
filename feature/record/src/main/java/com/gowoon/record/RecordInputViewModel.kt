@@ -52,7 +52,7 @@ class RecordInputViewModel @Inject constructor(
         recommend = { type, memo -> recommendCategoryUseCase(type, memo) },
         now = System::currentTimeMillis,
         onRecommended = ::applyRecommendation,
-        onFailed = { latency -> sendRecommendEvent(result = "fail", latency = latency) }
+        onFailed = { latency, reason -> sendRecommendEvent(result = "fail", latency = latency, failReason = reason) }
     )
 
     init {
@@ -170,7 +170,12 @@ class RecordInputViewModel @Inject constructor(
         setState(currentState.copy(category = category, recommendedCategory = category))
     }
 
-    private fun sendRecommendEvent(result: String, latency: Long, category: Category? = null) {
+    private fun sendRecommendEvent(
+        result: String,
+        latency: Long,
+        category: Category? = null,
+        failReason: String? = null
+    ) {
         FirebaseAnalyticsUtil.sendEvent(
             trigger = FirebaseAnalyticsUtil.EventTrigger.VIEW,
             eventName = "record_ai_recommend",
@@ -180,6 +185,7 @@ class RecordInputViewModel @Inject constructor(
                 Pair("latency_ms", latency.toString())
             ).apply {
                 category?.let { add(Pair("category", it.getTitle(currentState.type))) }
+                failReason?.let { add(Pair("fail_reason", it)) }
             }
         )
     }

@@ -4,10 +4,12 @@ import com.gowoon.domain.ondevice.CategoryRecommendPrompt
 import com.gowoon.domain.ondevice.RecommendPrompt
 import com.gowoon.domain.repository.CategoryRecommendRepository
 import com.gowoon.genai.ModelDownloadUpdate
+import com.gowoon.genai.PromptGenerationException
 import com.gowoon.genai.PromptGenerator
 import com.gowoon.genai.PromptModelAvailability
+import com.gowoon.genai.PromptOutput
+import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.ondevice.OnDeviceAiStatus
-import com.gowoon.model.record.Category
 import com.gowoon.model.record.ConsumptionType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -97,15 +99,24 @@ class CategoryRecommendRepositoryImpl internal constructor(
         }
     }
 
-    override suspend fun recommend(type: ConsumptionType, memo: String): Category? {
-        if (status.value != OnDeviceAiStatus.AVAILABLE) return null
+    override suspend fun recommend(type: ConsumptionType, memo: String): CategoryRecommendResult {
+        if (status.value != OnDeviceAiStatus.AVAILABLE) {
+            return CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.UNAVAILABLE)
+        }
         return try {
             val output = generate(CategoryRecommendPrompt.build(type, memo))
-            CategoryRecommendPrompt.parse(type, output)
+            CategoryRecommendPrompt.parse(type, output.text)
+                ?.let { CategoryRecommendResult.Success(it) }
+                ?: CategoryRecommendResult.Failure(
+                    if (output.truncated) CategoryRecommendResult.Failure.MAX_TOKENS
+                    else CategoryRecommendResult.Failure.PARSE_FAIL
+                )
         } catch (e: CancellationException) {
             throw e
+        } catch (e: PromptGenerationException) {
+            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.generationError(e.errorCode))
         } catch (e: Exception) {
-            null
+            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.UNKNOWN_ERROR)
         }
     }
 
@@ -113,7 +124,7 @@ class CategoryRecommendRepositoryImpl internal constructor(
      * prefix caching은 실험 기능이라 일부 기기에서만 동작한다.
      * prefix 요청이 실패했는데 전체 prompt로는 성공하면 이 기기는 prefix caching을 쓰지 않는다.
      */
-    private suspend fun generate(prompt: RecommendPrompt): String {
+    private suspend fun generate(prompt: RecommendPrompt): PromptOutput {
         if (usePrefixCache) {
             try {
                 return generator.generate(prompt = prompt.memo, prefix = prompt.prefix)

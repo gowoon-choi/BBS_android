@@ -2,8 +2,11 @@ package com.gowoon.data.repository
 
 import com.gowoon.domain.ondevice.CategoryRecommendPrompt
 import com.gowoon.genai.ModelDownloadUpdate
+import com.gowoon.genai.PromptGenerationException
 import com.gowoon.genai.PromptGenerator
+import com.gowoon.genai.PromptOutput
 import com.gowoon.genai.PromptModelAvailability
+import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.GoodCategory
@@ -20,7 +23,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
@@ -57,14 +59,15 @@ class CategoryRecommendRepositoryImplTest {
         override suspend fun warmUp() = Unit
 
         var prefixError: Exception? = null
+        var truncated = false
         val requests = mutableListOf<Pair<String?, String>>()
 
-        override suspend fun generate(prompt: String, prefix: String?): String {
+        override suspend fun generate(prompt: String, prefix: String?): PromptOutput {
             generateCalls++
             requests += prefix to prompt
             if (prefix != null) prefixError?.let { throw it }
             generateError?.let { throw it }
-            return output
+            return PromptOutput(text = output, truncated = truncated)
         }
     }
 
@@ -142,10 +145,47 @@ class CategoryRecommendRepositoryImplTest {
     fun recommend_parsesGeneratorOutput() = runTest {
         val generator = FakePromptGenerator(output = "HEALING")
         val repository = repository(generator)
-        assertEquals(GoodCategory.HEALING, repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
+        assertEquals(
+            CategoryRecommendResult.Success(GoodCategory.HEALING),
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        )
 
         generator.generateError = IllegalStateException()
-        assertNull(repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
+        assertEquals(
+            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.UNKNOWN_ERROR),
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        )
+    }
+
+    @Test
+    fun recommend_unknownLabel_failsWithParseFail() = runTest {
+        val generator = FakePromptGenerator(output = "카테고리를 모르겠어요")
+        val repository = repository(generator)
+        assertEquals(
+            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.PARSE_FAIL),
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        )
+    }
+
+    @Test
+    fun recommend_truncatedUnknownLabel_failsWithMaxTokens() = runTest {
+        val generator = FakePromptGenerator(output = "MEANINGL").apply { truncated = true }
+        val repository = repository(generator)
+        assertEquals(
+            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.MAX_TOKENS),
+            repository.recommend(ConsumptionType.BAD, "괜히 샀다")
+        )
+    }
+
+    @Test
+    fun recommend_generationError_reportsErrorCode() = runTest {
+        val generator = FakePromptGenerator()
+        generator.generateError = PromptGenerationException(errorCode = 9, cause = RuntimeException("busy"))
+        val repository = repository(generator)
+        assertEquals(
+            CategoryRecommendResult.Failure("error_9"),
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        )
     }
 
     @Test
@@ -164,7 +204,10 @@ class CategoryRecommendRepositoryImplTest {
         generator.prefixError = IllegalStateException("prefix caching unsupported")
         val repository = repository(generator)
 
-        assertEquals(GoodCategory.HEALING, repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
+        assertEquals(
+            CategoryRecommendResult.Success(GoodCategory.HEALING),
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        )
         val full = CategoryRecommendPrompt.build(ConsumptionType.GOOD, "반신욕 했다").fullText
         assertEquals(null to full, generator.requests.last())
 
@@ -174,10 +217,13 @@ class CategoryRecommendRepositoryImplTest {
     }
 
     @Test
-    fun recommend_whenNotAvailable_returnsNullWithoutCalling() = runTest {
+    fun recommend_whenNotAvailable_failsWithoutCalling() = runTest {
         val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
         val repository = repository(generator)
-        assertNull(repository.recommend(ConsumptionType.GOOD, "반신욕 했다"))
+        assertEquals(
+            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.UNAVAILABLE),
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        )
         assertEquals(0, generator.generateCalls)
     }
 

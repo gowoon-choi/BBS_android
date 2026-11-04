@@ -1,5 +1,6 @@
 package com.gowoon.record.recommend
 
+import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.GoodCategory
@@ -20,6 +21,7 @@ class CategoryRecommendationControllerTest {
         val requests = mutableListOf<String>()
         val recommended = mutableListOf<Category>()
         var failed = 0
+        val failReasons = mutableListOf<String>()
         var result: Category? = GoodCategory.HEALING
         var gate: CompletableDeferred<Unit>? = null
     }
@@ -30,11 +32,15 @@ class CategoryRecommendationControllerTest {
             recommend = { _, text ->
                 recorder.requests += text
                 recorder.gate?.await()
-                recorder.result
+                recorder.result?.let { CategoryRecommendResult.Success(it) }
+                    ?: CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.PARSE_FAIL)
             },
             now = { testScheduler.currentTime },
             onRecommended = { category, _ -> recorder.recommended += category },
-            onFailed = { recorder.failed++ }
+            onFailed = { _, reason ->
+                recorder.failed++
+                recorder.failReasons += reason
+            }
         ).also { it.enabled = enabled }
 
     private fun TestScope.waitDebounce() {
@@ -94,6 +100,7 @@ class CategoryRecommendationControllerTest {
         controller.onKeyboardClosed(type, longText)
         runCurrent()
         assertEquals(1, recorder.failed)
+        assertEquals(listOf(CategoryRecommendResult.Failure.PARSE_FAIL), recorder.failReasons)
         recorder.result = GoodCategory.HEALING
         controller.onKeyboardClosed(type, longText)
         runCurrent()

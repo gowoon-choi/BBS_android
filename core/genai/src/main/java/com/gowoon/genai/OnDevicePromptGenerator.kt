@@ -2,9 +2,11 @@ package com.gowoon.genai
 
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.prompt.Candidate
 import com.google.mlkit.genai.prompt.Generation
-import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.PromptPrefix
+import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -14,8 +16,11 @@ interface PromptGenerator {
     suspend fun checkAvailability(): PromptModelAvailability
     fun download(): Flow<ModelDownloadUpdate>
     suspend fun warmUp()
-    /** [prefix]가 있으면 prefix caching으로 보내 반복되는 앞부분의 처리를 재사용한다. */
-    suspend fun generate(prompt: String, prefix: String? = null): String
+    /**
+     * [prefix]가 있으면 prefix caching으로 보내 반복되는 앞부분의 처리를 재사용한다.
+     * 생성 오류는 [PromptGenerationException]으로 던진다.
+     */
+    suspend fun generate(prompt: String, prefix: String? = null): PromptOutput
 }
 
 /** Thin adapter that keeps the ML Kit SDK types out of Hilt-enabled feature compile classpaths. */
@@ -45,15 +50,23 @@ class OnDevicePromptGenerator : PromptGenerator {
         model.warmup()
     }
 
-    override suspend fun generate(prompt: String, prefix: String?): String {
+    override suspend fun generate(prompt: String, prefix: String?): PromptOutput {
         val request = generateContentRequest(TextPart(prompt)) {
             prefix?.let { promptPrefix = PromptPrefix(it) }
             temperature = 0f
             topK = 1
             maxOutputTokens = 10
         }
-        val response = model.generateContent(request)
-        return response.candidates.firstOrNull()?.text.orEmpty()
+        val response = try {
+            model.generateContent(request)
+        } catch (e: GenAiException) {
+            throw PromptGenerationException(errorCode = e.errorCode, cause = e)
+        }
+        val candidate = response.candidates.firstOrNull()
+        return PromptOutput(
+            text = candidate?.text.orEmpty(),
+            truncated = candidate?.finishReason == Candidate.FinishReason.MAX_TOKENS
+        )
     }
 }
 
@@ -71,3 +84,9 @@ sealed interface ModelDownloadUpdate {
     data object Completed : ModelDownloadUpdate
     data class Failed(val message: String) : ModelDownloadUpdate
 }
+
+/** @property truncated 출력이 maxOutputTokens에서 잘렸는지 여부 */
+data class PromptOutput(val text: String, val truncated: Boolean)
+
+/** ML Kit GenAiException의 error code를 SDK 타입 없이 전달한다. */
+class PromptGenerationException(val errorCode: Int, cause: Throwable) : Exception(cause)

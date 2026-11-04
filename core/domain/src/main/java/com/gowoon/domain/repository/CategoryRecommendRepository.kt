@@ -1,7 +1,7 @@
 package com.gowoon.domain.repository
 
+import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.ondevice.OnDeviceAiStatus
-import com.gowoon.model.record.Category
 import com.gowoon.model.record.ConsumptionType
 import kotlinx.coroutines.flow.StateFlow
 
@@ -13,6 +13,6 @@ interface CategoryRecommendRepository {
     fun startDownload()
     suspend fun warmUp()
 
-    /** 추천에 실패하면 null을 반환한다. */
-    suspend fun recommend(type: ConsumptionType, memo: String): Category?
+    /** 실패하면 GA 분석용 원인을 담은 [CategoryRecommendResult.Failure]를 반환한다. */
+    suspend fun recommend(type: ConsumptionType, memo: String): CategoryRecommendResult
 }

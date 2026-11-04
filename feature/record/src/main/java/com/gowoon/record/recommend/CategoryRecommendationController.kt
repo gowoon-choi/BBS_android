@@ -1,5 +1,6 @@
 package com.gowoon.record.recommend
 
+import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.ConsumptionType
 import kotlinx.coroutines.CoroutineScope
@@ -14,10 +15,10 @@ import kotlinx.coroutines.launch
  */
 internal class CategoryRecommendationController(
     private val scope: CoroutineScope,
-    private val recommend: suspend (ConsumptionType, String) -> Category?,
+    private val recommend: suspend (ConsumptionType, String) -> CategoryRecommendResult,
     private val now: () -> Long,
     private val onRecommended: (category: Category, latencyMillis: Long) -> Unit,
-    private val onFailed: (latencyMillis: Long) -> Unit,
+    private val onFailed: (latencyMillis: Long, reason: String) -> Unit,
 ) {
     var enabled: Boolean = false
 
@@ -63,11 +64,13 @@ internal class CategoryRecommendationController(
             val result = recommend(type, text)
             val latency = now() - startedAt
             if (finished) return@launch
-            if (result != null) {
-                finished = true
-                onRecommended(result, latency)
-            } else {
-                onFailed(latency)
+            when (result) {
+                is CategoryRecommendResult.Success -> {
+                    finished = true
+                    onRecommended(result.category, latency)
+                }
+
+                is CategoryRecommendResult.Failure -> onFailed(latency, result.reason)
             }
         }
     }
