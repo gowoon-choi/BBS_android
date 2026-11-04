@@ -129,13 +129,10 @@ internal fun RecordInputScreen(
         }
     }
 
+    // 진입 직후(키보드가 아직 안 보이는 상태)에도 한 번 불리지만, 추천은 최소 글자 수 이상에서만 돌아서 영향이 없다.
     val imeVisible = WindowInsets.isImeVisible
-    var wasImeVisible by remember { mutableStateOf(false) }
     LaunchedEffect(imeVisible) {
-        if (wasImeVisible && !imeVisible) {
-            viewModel.setEvent(RecordInputEvent.OnKeyboardClosed)
-        }
-        wasImeVisible = imeVisible
+        if (!imeVisible) viewModel.setEvent(RecordInputEvent.OnKeyboardClosed)
     }
 
     var downloadNoticeLogged by remember { mutableStateOf(false) }
