@@ -35,13 +35,16 @@ import com.gowoon.ui.component.CategorySelectChip
 internal fun AiRecommendGuideBottomSheet(
     mode: AiRecommendMode,
     onExpanded: () -> Unit,
+    onDismissRequest: () -> Unit,
     onClickPositive: () -> Unit,
     onClickNegative: () -> Unit
 ) {
+    // canDismiss=false면 confirmValueChange가 Expanded 전환까지 막아 onExpanded가 불리지 않는다.
+    // 버튼 외에 바깥 영역 클릭·드래그·뒤로가기로도 닫을 수 있게 열어 두고, X 버튼만 숨긴다.
     BottomSheet(
-        onDismissRequest = onClickNegative,
+        onDismissRequest = onDismissRequest,
         onExpanded = onExpanded,
-        canDismiss = false,
+        showCloseButton = false,
         isSpaceBetweenBtn = false,
         content = {
             AiRecommendGuideContent(

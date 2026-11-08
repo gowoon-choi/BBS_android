@@ -115,14 +115,12 @@ class HomeViewModel @Inject constructor(
             }
 
             is HomeEvent.OnAiRecommendGuideShown -> {
-                viewModelScope.launch {
-                    if (hideAiRecommendGuideUseCase() is Result.Error) {
-                        // TODO error handling
-                    }
-                }
+                hideAiRecommendGuide()
             }
 
             is HomeEvent.HideAiRecommendGuide -> {
+                // 시트가 다 펼쳐지기 전에 닫히면 onExpanded가 불리지 않으므로 닫을 때도 다시 안 보기를 저장한다.
+                hideAiRecommendGuide()
                 aiRecommendGuideHandled = true
                 setState(currentState.copy(aiRecommendGuideMode = null))
                 if (event.startDownload) {
@@ -313,6 +311,14 @@ class HomeViewModel @Inject constructor(
     private fun hideSheet() {
         viewModelScope.launch {
             if (hideStarBottleOpenSheetUseCase() is Result.Error) {
+                // TODO error handling
+            }
+        }
+    }
+
+    private fun hideAiRecommendGuide() {
+        viewModelScope.launch {
+            if (hideAiRecommendGuideUseCase() is Result.Error) {
                 // TODO error handling
             }
         }
