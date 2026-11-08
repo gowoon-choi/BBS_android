@@ -114,12 +114,9 @@ class HomeViewModel @Inject constructor(
                 hideFortuneGuideSheet()
             }
 
-            is HomeEvent.OnAiRecommendGuideShown -> {
-                hideAiRecommendGuide()
-            }
-
             is HomeEvent.HideAiRecommendGuide -> {
-                // 시트가 다 펼쳐지기 전에 닫히면 onExpanded가 불리지 않으므로 닫을 때도 다시 안 보기를 저장한다.
+                // 버튼이나 닫기 제스처로 직접 닫았을 때만 본 것으로 보고 다시 안 보기를 저장한다.
+                // 시트가 떠 있는 채로 앱이 종료되면 저장하지 않아 다음 실행에 다시 뜬다.
                 hideAiRecommendGuide()
                 aiRecommendGuideHandled = true
                 setState(currentState.copy(aiRecommendGuideMode = null))
@@ -412,7 +409,6 @@ sealed interface HomeEvent : UiEvent {
     data class OnAddRecord(val newRecord: Record?, val recordAdded: Boolean) : HomeEvent
     data object HideBottomSheet : HomeEvent
     data object HideFortuneGuideBottomSheet : HomeEvent
-    data object OnAiRecommendGuideShown : HomeEvent
     data class HideAiRecommendGuide(val startDownload: Boolean, val toastMessage: String?) : HomeEvent
     data class UpdateRewardTooltipState(val state: Boolean) : HomeEvent
     data class UpdateDecorationState(val changed: String, val message: String) : HomeEvent

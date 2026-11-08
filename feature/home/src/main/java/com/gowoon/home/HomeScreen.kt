@@ -344,7 +344,6 @@ internal fun HomeScreen(
                             eventName = "home_ai_guide_bottomsheet",
                             Pair("mode", mode.name.lowercase())
                         )
-                        viewModel.setEvent(HomeEvent.OnAiRecommendGuideShown)
                     },
                     onDismissRequest = {
                         // 바깥 영역 클릭·드래그·뒤로가기로 닫은 경우. "다음에 할게요" 버튼 클릭과 구분해 남긴다.
