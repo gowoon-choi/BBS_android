@@ -11,8 +11,8 @@
     <string name="star_bottle_open_bottom_sheet_confirm">확인했어요</string>
 
     <!-- ai recommend guide -->
-    <string name="ai_recommend_guide_title">카테고리 고민은\n이제 AI에게 맡겨요 ✨</string>
-    <string name="ai_recommend_guide_description">소비 기록만 쓰면 어울리는\n카테고리를 골라드릴게요</string>
+    <string name="ai_recommend_guide_title">카테고리 고민은 이제 AI에게 맡겨요 ✨</string>
+    <string name="ai_recommend_guide_description">소비 기록만 쓰면 어울리는 카테고리를 골라드릴게요</string>
     <string name="ai_recommend_guide_example">반신욕 했더니\n피로가 싹 풀렸다</string>
     <string name="ai_recommend_guide_download">받고 써보기</string>
     <string name="ai_recommend_guide_later">다음에 할게요</string>
