@@ -19,7 +19,7 @@ class GetAiRecommendModeUseCase @Inject constructor(
             configRepository.getAiRecommendEnabled(),
             categoryRecommendRepository.getStatus()
         ) { enabled, status ->
-            // 설정 값을 읽지 못하면 기본값(ON)으로 본다.
-            resolveAiRecommendMode((enabled as? Result.Success)?.data ?: true, status)
+            // 설정 값을 읽지 못하면 사용자가 꺼 둔 경우를 무시하지 않도록 OFF로 본다.
+            resolveAiRecommendMode((enabled as? Result.Success)?.data ?: false, status)
         }.distinctUntilChanged()
 }
