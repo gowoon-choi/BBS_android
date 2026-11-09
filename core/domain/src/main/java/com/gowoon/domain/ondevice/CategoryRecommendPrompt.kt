@@ -28,7 +28,7 @@ object CategoryRecommendPrompt {
         BadCategory.MEANINGLESSNESS to "돈을 쓰고도 남는 것이나 의미가 없었던 소비",
         BadCategory.BOASTFULNESS to "남에게 보여주거나 과시하려고 한 소비",
         BadCategory.HABIT to "습관처럼 생각 없이 반복한 소비 (구독, 매일 사는 것)",
-        BadCategory.OVERFRUGALITY to "너무 아끼려다 오히려 손해를 본 소비",
+        BadCategory.OVERFRUGALITY to "너무 아껴서 오히려 후회가 남는 소비",
         BadCategory.MISS to "잘못 고르거나 판단 실수로 후회한 소비"
     )
 
