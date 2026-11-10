@@ -16,6 +16,7 @@ import com.gowoon.domain.usecase.ondevice.RefreshOnDeviceAiStatusUseCase
 import com.gowoon.domain.usecase.ondevice.StartOnDeviceAiDownloadUseCase
 import com.gowoon.domain.usecase.ondevice.WarmUpOnDeviceAiUseCase
 import com.gowoon.model.ondevice.AiRecommendMode
+import com.gowoon.model.ondevice.InferenceMetrics
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.Consumption
 import com.gowoon.model.record.ConsumptionType
@@ -52,7 +53,9 @@ class RecordInputViewModel @Inject constructor(
         recommend = { type, memo -> recommendCategoryUseCase(type, memo) },
         now = System::currentTimeMillis,
         onRecommended = ::applyRecommendation,
-        onFailed = { latency, reason -> sendRecommendEvent(result = "fail", latency = latency, failReason = reason) }
+        onFailed = { latency, reason, metrics ->
+            sendRecommendEvent(result = "fail", latency = latency, metrics = metrics, failReason = reason)
+        }
     )
 
     init {
@@ -164,8 +167,8 @@ class RecordInputViewModel @Inject constructor(
         }
     }
 
-    private fun applyRecommendation(category: Category, latency: Long) {
-        sendRecommendEvent(result = "success", latency = latency, category = category)
+    private fun applyRecommendation(category: Category, latency: Long, metrics: InferenceMetrics?) {
+        sendRecommendEvent(result = "success", latency = latency, metrics = metrics, category = category)
         if (currentState.category != null) return
         setState(currentState.copy(category = category, recommendedCategory = category))
     }
@@ -173,6 +176,7 @@ class RecordInputViewModel @Inject constructor(
     private fun sendRecommendEvent(
         result: String,
         latency: Long,
+        metrics: InferenceMetrics?,
         category: Category? = null,
         failReason: String? = null
     ) {
@@ -186,6 +190,14 @@ class RecordInputViewModel @Inject constructor(
             ).apply {
                 category?.let { add(Pair("category", it.getTitle(currentState.type))) }
                 failReason?.let { add(Pair("fail_reason", it)) }
+                // 지연을 모델/cold·warm/prefix 조건별로 나눠 보기 위한 값
+                metrics?.let {
+                    add(Pair("model_name", it.modelName ?: "unknown"))
+                    add(Pair("inference_ms", it.inferenceMillis.toString()))
+                    add(Pair("call_index", it.callIndex.toString()))
+                    add(Pair("warmed_up", it.warmedUp.toString()))
+                    add(Pair("prefix_mode", it.prefixMode.value))
+                }
             }
         )
     }

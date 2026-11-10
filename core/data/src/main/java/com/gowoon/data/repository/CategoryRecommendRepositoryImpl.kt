@@ -10,8 +10,11 @@ import com.gowoon.genai.PromptModelAvailability
 import com.gowoon.genai.PromptModelInfo
 import com.gowoon.genai.PromptOutput
 import com.gowoon.model.ondevice.CategoryRecommendResult
+import com.gowoon.model.ondevice.InferenceMetrics
 import com.gowoon.model.ondevice.OnDeviceAiStatus
+import com.gowoon.model.ondevice.PrefixMode
 import com.gowoon.model.record.ConsumptionType
+import io.github.aakira.napier.Napier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,13 +25,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class CategoryRecommendRepositoryImpl internal constructor(
     private val generator: PromptGenerator,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000 }
 ) : CategoryRecommendRepository {
 
     @Inject
@@ -50,6 +55,12 @@ class CategoryRecommendRepositoryImpl internal constructor(
     /** 추론 로그에 붙일 모델 정보. 처음 AVAILABLE이 되면 한 번 조회한다. */
     @Volatile
     private var modelInfo: PromptModelInfo? = null
+
+    // 첫 호출(cold)과 재호출(warm)을 구분하기 위한 프로세스 내 요청 순번
+    private val callCount = AtomicInteger(0)
+
+    @Volatile
+    private var warmedUp = false
 
     init {
         scope.launch { refreshStatus() }
@@ -108,6 +119,7 @@ class CategoryRecommendRepositoryImpl internal constructor(
         if (status.value != OnDeviceAiStatus.AVAILABLE) return
         try {
             generator.warmUp()
+            warmedUp = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -119,8 +131,11 @@ class CategoryRecommendRepositoryImpl internal constructor(
         if (status.value != OnDeviceAiStatus.AVAILABLE) {
             return CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.UNAVAILABLE)
         }
-        return try {
-            val output = generate(CategoryRecommendPrompt.build(type, memo))
+        val callIndex = callCount.incrementAndGet()
+        val warmedUpBefore = warmedUp
+        val trace = InferenceTrace()
+        val result = try {
+            val output = generate(CategoryRecommendPrompt.build(type, memo), trace)
             CategoryRecommendPrompt.parse(type, output.text)
                 ?.let { CategoryRecommendResult.Success(it) }
                 ?: CategoryRecommendResult.Failure(
@@ -134,26 +149,73 @@ class CategoryRecommendRepositoryImpl internal constructor(
         } catch (e: Exception) {
             CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.UNKNOWN_ERROR)
         }
+        val metrics = trace.toMetrics(callIndex = callIndex, warmedUp = warmedUpBefore, memoLength = memo.length)
+        val outcome = when (result) {
+            is CategoryRecommendResult.Success -> "success:${(result.category as Enum<*>).name}"
+            is CategoryRecommendResult.Failure -> "fail:${result.reason}"
+        }
+        Napier.d("recommend type=$type outcome=$outcome raw=${trace.rawOutput} metrics=$metrics", tag = LOG_TAG)
+        return when (result) {
+            is CategoryRecommendResult.Success -> result.copy(metrics = metrics)
+            is CategoryRecommendResult.Failure -> result.copy(metrics = metrics)
+        }
     }
 
     /**
      * prefix caching은 실험 기능이라 일부 기기에서만 동작한다.
      * prefix 요청이 실패했는데 전체 prompt로는 성공하면 이 기기는 prefix caching을 쓰지 않는다.
      */
-    private suspend fun generate(prompt: RecommendPrompt): PromptOutput {
+    private suspend fun generate(prompt: RecommendPrompt, trace: InferenceTrace): PromptOutput {
         if (usePrefixCache) {
             try {
-                return generator.generate(prompt = prompt.memo, prefix = prompt.prefix)
+                return trace.attempt(PrefixMode.ON) { generator.generate(prompt = prompt.memo, prefix = prompt.prefix) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // 전체 prompt로 다시 시도한다.
             }
-            val output = generator.generate(prompt.fullText)
+            val output = trace.attempt(PrefixMode.FALLBACK) { generator.generate(prompt.fullText) }
             usePrefixCache = false
             return output
         }
-        return generator.generate(prompt.fullText)
+        return trace.attempt(PrefixMode.OFF) { generator.generate(prompt.fullText) }
+    }
+
+    /** 추천 1회 동안의 generateContent 호출 시간을 모은다. prefix fallback이면 마지막 시도 기준이다. */
+    private inner class InferenceTrace {
+        private val startedAt = elapsedMillis()
+        private var attemptStartedAt = startedAt
+        private var endedAt = startedAt
+        private var prefixMode = PrefixMode.OFF
+        private var finishReason: String? = null
+        var rawOutput: String? = null
+            private set
+
+        suspend fun attempt(mode: PrefixMode, block: suspend () -> PromptOutput): PromptOutput {
+            prefixMode = mode
+            finishReason = null
+            rawOutput = null
+            attemptStartedAt = elapsedMillis()
+            try {
+                return block().also {
+                    finishReason = it.finishReason
+                    rawOutput = it.text
+                }
+            } finally {
+                endedAt = elapsedMillis()
+            }
+        }
+
+        fun toMetrics(callIndex: Int, warmedUp: Boolean, memoLength: Int) = InferenceMetrics(
+            modelName = modelInfo?.baseModelName,
+            inferenceMillis = endedAt - attemptStartedAt,
+            totalMillis = endedAt - startedAt,
+            callIndex = callIndex,
+            warmedUp = warmedUp,
+            prefixMode = prefixMode,
+            finishReason = finishReason,
+            memoLength = memoLength
+        )
     }
 
     private suspend fun fetchStatus(): OnDeviceAiStatus = try {
@@ -170,3 +232,5 @@ class CategoryRecommendRepositoryImpl internal constructor(
         OnDeviceAiStatus.ERROR
     }
 }
+
+private const val LOG_TAG = "OnDeviceAI"

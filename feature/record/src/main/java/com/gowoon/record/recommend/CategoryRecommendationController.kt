@@ -1,6 +1,7 @@
 package com.gowoon.record.recommend
 
 import com.gowoon.model.ondevice.CategoryRecommendResult
+import com.gowoon.model.ondevice.InferenceMetrics
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.ConsumptionType
 import kotlinx.coroutines.CoroutineScope
@@ -17,8 +18,9 @@ internal class CategoryRecommendationController(
     private val scope: CoroutineScope,
     private val recommend: suspend (ConsumptionType, String) -> CategoryRecommendResult,
     private val now: () -> Long,
-    private val onRecommended: (category: Category, latencyMillis: Long) -> Unit,
-    private val onFailed: (latencyMillis: Long, reason: String) -> Unit,
+    /** [latencyMillis]는 화면에서 요청부터 결과까지의 시간, [metrics]는 repository가 잰 추론 측정값 */
+    private val onRecommended: (category: Category, latencyMillis: Long, metrics: InferenceMetrics?) -> Unit,
+    private val onFailed: (latencyMillis: Long, reason: String, metrics: InferenceMetrics?) -> Unit,
 ) {
     var enabled: Boolean = false
 
@@ -67,10 +69,10 @@ internal class CategoryRecommendationController(
             when (result) {
                 is CategoryRecommendResult.Success -> {
                     finished = true
-                    onRecommended(result.category, latency)
+                    onRecommended(result.category, latency, result.metrics)
                 }
 
-                is CategoryRecommendResult.Failure -> onFailed(latency, result.reason)
+                is CategoryRecommendResult.Failure -> onFailed(latency, result.reason, result.metrics)
             }
         }
     }

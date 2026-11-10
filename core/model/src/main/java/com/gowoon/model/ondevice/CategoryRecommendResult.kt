@@ -3,10 +3,19 @@ package com.gowoon.model.ondevice
 import com.gowoon.model.record.Category
 
 sealed interface CategoryRecommendResult {
-    data class Success(val category: Category) : CategoryRecommendResult
+    /** 모델을 호출하지 않고 끝난 경우(예: UNAVAILABLE)는 null */
+    val metrics: InferenceMetrics?
+
+    data class Success(
+        val category: Category,
+        override val metrics: InferenceMetrics? = null
+    ) : CategoryRecommendResult
 
     /** [reason]은 GA 실패 원인 분석용 값이다. 생성 오류는 "error_<code>" 형태로 남긴다. */
-    data class Failure(val reason: String) : CategoryRecommendResult {
+    data class Failure(
+        val reason: String,
+        override val metrics: InferenceMetrics? = null
+    ) : CategoryRecommendResult {
         companion object {
             const val UNAVAILABLE = "unavailable" // 모델을 쓸 수 없는 상태
             const val PARSE_FAIL = "parse_fail" // 끝까지 답했지만 유효한 카테고리가 아님
@@ -16,4 +25,32 @@ sealed interface CategoryRecommendResult {
             fun generationError(code: Int): String = "error_$code"
         }
     }
+}
+
+/**
+ * 추천 1회의 추론 측정값. 지연을 모델/호출 조건별로 나눠 보기 위해 남긴다.
+ *
+ * @property modelName 실제로 추론한 모델(getBaseModelName). 조회 전이거나 실패하면 null
+ * @property inferenceMillis 마지막 generateContent 1회의 시간
+ * @property totalMillis prefix 실패 후 재시도까지 포함한 전체 시간
+ * @property callIndex 프로세스 안에서 몇 번째 추천 요청인지(1 = 첫 호출, cold 후보)
+ * @property warmedUp 이 요청 전에 warmUp이 성공했는지
+ * @property prefixMode 이 요청에서 prefix caching을 어떻게 썼는지
+ * @property finishReason 마지막 응답의 종료 사유. 예외로 끝나면 null
+ */
+data class InferenceMetrics(
+    val modelName: String?,
+    val inferenceMillis: Long,
+    val totalMillis: Long,
+    val callIndex: Int,
+    val warmedUp: Boolean,
+    val prefixMode: PrefixMode,
+    val finishReason: String?,
+    val memoLength: Int
+)
+
+enum class PrefixMode(val value: String) {
+    ON("on"), // prefix 요청 성공
+    FALLBACK("fallback"), // prefix 요청 실패 후 전체 prompt로 재시도
+    OFF("off") // 이 기기에서 prefix를 쓰지 않음
 }

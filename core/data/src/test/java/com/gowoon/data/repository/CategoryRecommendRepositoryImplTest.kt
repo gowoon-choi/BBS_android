@@ -8,6 +8,8 @@ import com.gowoon.genai.PromptOutput
 import com.gowoon.genai.PromptModelAvailability
 import com.gowoon.genai.PromptModelInfo
 import com.gowoon.model.ondevice.CategoryRecommendResult
+import com.gowoon.model.ondevice.InferenceMetrics
+import com.gowoon.model.ondevice.PrefixMode
 import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.GoodCategory
@@ -70,19 +72,34 @@ class CategoryRecommendRepositoryImplTest {
 
         var prefixError: Exception? = null
         var truncated = false
+
+        // 추론 시간 측정용 가짜 시계. generate 1회마다 generateMillis만큼 흐른다.
+        var now = 0L
+        var generateMillis = 0L
         val requests = mutableListOf<Pair<String?, String>>()
 
         override suspend fun generate(prompt: String, prefix: String?): PromptOutput {
             generateCalls++
             requests += prefix to prompt
+            now += generateMillis
             if (prefix != null) prefixError?.let { throw it }
             generateError?.let { throw it }
-            return PromptOutput(text = output, truncated = truncated)
+            return PromptOutput(
+                text = output,
+                finishReason = if (truncated) PromptOutput.FINISH_MAX_TOKENS else PromptOutput.FINISH_STOP
+            )
         }
     }
 
     private fun TestScope.repository(generator: FakePromptGenerator) =
-        CategoryRecommendRepositoryImpl(generator, backgroundScope).also { runCurrent() }
+        CategoryRecommendRepositoryImpl(generator, backgroundScope, elapsedMillis = { generator.now })
+            .also { runCurrent() }
+
+    /** 결과 자체만 비교할 때 측정값을 뺀다. */
+    private fun CategoryRecommendResult.withoutMetrics(): CategoryRecommendResult = when (this) {
+        is CategoryRecommendResult.Success -> copy(metrics = null)
+        is CategoryRecommendResult.Failure -> copy(metrics = null)
+    }
 
     @Test
     fun refreshStatus_mapsGeneratorAvailability() = runTest {
@@ -157,13 +174,13 @@ class CategoryRecommendRepositoryImplTest {
         val repository = repository(generator)
         assertEquals(
             CategoryRecommendResult.Success(GoodCategory.HEALING),
-            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다").withoutMetrics()
         )
 
         generator.generateError = IllegalStateException()
         assertEquals(
             CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.UNKNOWN_ERROR),
-            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다").withoutMetrics()
         )
     }
 
@@ -173,7 +190,7 @@ class CategoryRecommendRepositoryImplTest {
         val repository = repository(generator)
         assertEquals(
             CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.PARSE_FAIL),
-            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다").withoutMetrics()
         )
     }
 
@@ -183,7 +200,7 @@ class CategoryRecommendRepositoryImplTest {
         val repository = repository(generator)
         assertEquals(
             CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.MAX_TOKENS),
-            repository.recommend(ConsumptionType.BAD, "괜히 샀다")
+            repository.recommend(ConsumptionType.BAD, "괜히 샀다").withoutMetrics()
         )
     }
 
@@ -194,7 +211,7 @@ class CategoryRecommendRepositoryImplTest {
         val repository = repository(generator)
         assertEquals(
             CategoryRecommendResult.Failure("error_9"),
-            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다").withoutMetrics()
         )
     }
 
@@ -216,7 +233,7 @@ class CategoryRecommendRepositoryImplTest {
 
         assertEquals(
             CategoryRecommendResult.Success(GoodCategory.HEALING),
-            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다").withoutMetrics()
         )
         val full = CategoryRecommendPrompt.build(ConsumptionType.GOOD, "반신욕 했다").fullText
         assertEquals(null to full, generator.requests.last())
@@ -232,9 +249,77 @@ class CategoryRecommendRepositoryImplTest {
         val repository = repository(generator)
         assertEquals(
             CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.UNAVAILABLE),
-            repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+            repository.recommend(ConsumptionType.GOOD, "반신욕 했다").withoutMetrics()
         )
         assertEquals(0, generator.generateCalls)
+    }
+
+    @Test
+    fun recommend_reportsMetrics() = runTest {
+        val generator = FakePromptGenerator(output = "HEALING").apply { generateMillis = 120 }
+        val repository = repository(generator)
+
+        val metrics = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
+
+        assertEquals(
+            InferenceMetrics(
+                modelName = "fake-model",
+                inferenceMillis = 120,
+                totalMillis = 120,
+                callIndex = 1,
+                warmedUp = false,
+                prefixMode = PrefixMode.ON,
+                finishReason = PromptOutput.FINISH_STOP,
+                memoLength = "반신욕 했다".length
+            ),
+            metrics
+        )
+    }
+
+    @Test
+    fun recommend_countsCallsAndWarmUp() = runTest {
+        val generator = FakePromptGenerator(output = "HEALING")
+        val repository = repository(generator)
+
+        repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        repository.warmUp()
+        val second = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
+
+        assertEquals(2, second?.callIndex)
+        assertEquals(true, second?.warmedUp)
+    }
+
+    @Test
+    fun recommend_prefixFallback_measuresLastAttemptAndTotal() = runTest {
+        val generator = FakePromptGenerator(output = "HEALING").apply {
+            generateMillis = 100
+            prefixError = IllegalStateException("prefix caching unsupported")
+        }
+        val repository = repository(generator)
+
+        val first = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
+        assertEquals(PrefixMode.FALLBACK, first?.prefixMode)
+        assertEquals(100L, first?.inferenceMillis)
+        assertEquals(200L, first?.totalMillis)
+
+        val second = repository.recommend(ConsumptionType.GOOD, "책을 샀다").metrics
+        assertEquals(PrefixMode.OFF, second?.prefixMode)
+    }
+
+    @Test
+    fun recommend_generationError_keepsMetricsWithoutFinishReason() = runTest {
+        val generator = FakePromptGenerator().apply {
+            generateMillis = 50
+            generateError = PromptGenerationException(errorCode = 9, cause = RuntimeException("busy"))
+            prefixError = generateError
+        }
+        val repository = repository(generator)
+
+        val metrics = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
+
+        assertEquals(null, metrics?.finishReason)
+        assertEquals(PrefixMode.FALLBACK, metrics?.prefixMode)
+        assertEquals(100L, metrics?.totalMillis)
     }
 
     @Test

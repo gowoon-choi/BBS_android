@@ -36,8 +36,8 @@ class CategoryRecommendationControllerTest {
                     ?: CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.PARSE_FAIL)
             },
             now = { testScheduler.currentTime },
-            onRecommended = { category, _ -> recorder.recommended += category },
-            onFailed = { _, reason ->
+            onRecommended = { category, _, _ -> recorder.recommended += category },
+            onFailed = { _, reason, _ ->
                 recorder.failed++
                 recorder.failReasons += reason
             }

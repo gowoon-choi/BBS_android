@@ -91,7 +91,12 @@ class OnDevicePromptGenerator(
         val candidate = response.candidates.firstOrNull()
         return PromptOutput(
             text = candidate?.text.orEmpty(),
-            truncated = candidate?.finishReason == Candidate.FinishReason.MAX_TOKENS
+            finishReason = when (val reason = candidate?.finishReason) {
+                Candidate.FinishReason.STOP -> PromptOutput.FINISH_STOP
+                Candidate.FinishReason.MAX_TOKENS -> PromptOutput.FINISH_MAX_TOKENS
+                null -> "no_candidate"
+                else -> "other_$reason"
+            }
         )
     }
 }
@@ -123,8 +128,17 @@ sealed interface ModelDownloadUpdate {
     data class Failed(val message: String) : ModelDownloadUpdate
 }
 
-/** @property truncated 출력이 maxOutputTokens에서 잘렸는지 여부 */
-data class PromptOutput(val text: String, val truncated: Boolean)
+/** @property finishReason [FINISH_STOP], [FINISH_MAX_TOKENS] 또는 그 외 사유 문자열 */
+data class PromptOutput(val text: String, val finishReason: String) {
+    /** 출력이 maxOutputTokens에서 잘렸는지 여부 */
+    val truncated: Boolean
+        get() = finishReason == FINISH_MAX_TOKENS
+
+    companion object {
+        const val FINISH_STOP = "stop"
+        const val FINISH_MAX_TOKENS = "max_tokens"
+    }
+}
 
 /** ML Kit GenAiException의 error code를 SDK 타입 없이 전달한다. */
 class PromptGenerationException(val errorCode: Int, cause: Throwable) : Exception(cause)
