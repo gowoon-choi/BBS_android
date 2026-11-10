@@ -5,9 +5,14 @@ import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.prompt.Candidate
 import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.ModelConfig
+import com.google.mlkit.genai.prompt.ModelPreference
+import com.google.mlkit.genai.prompt.ModelReleaseStage
 import com.google.mlkit.genai.prompt.PromptPrefix
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
+import com.google.mlkit.genai.prompt.generationConfig
+import io.github.aakira.napier.Napier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -16,6 +21,8 @@ interface PromptGenerator {
     suspend fun checkAvailability(): PromptModelAvailability
     fun download(): Flow<ModelDownloadUpdate>
     suspend fun warmUp()
+    /** 실제 추론에 쓰이는 모델 정보. 모델이 AVAILABLE일 때만 의미 있는 값을 준다. */
+    suspend fun modelInfo(): PromptModelInfo
     /**
      * [prefix]가 있으면 prefix caching으로 보내 반복되는 앞부분의 처리를 재사용한다.
      * 생성 오류는 [PromptGenerationException]으로 던진다.
@@ -24,8 +31,27 @@ interface PromptGenerator {
 }
 
 /** Thin adapter that keeps the ML Kit SDK types out of Hilt-enabled feature compile classpaths. */
-class OnDevicePromptGenerator : PromptGenerator {
-    private val model = Generation.getClient()
+class OnDevicePromptGenerator(
+    private val modelConfig: ModelConfig = ModelConfig.DEFAULT
+) : PromptGenerator {
+    private val model = Generation.getClient(generationConfig { modelConfig = this@OnDevicePromptGenerator.modelConfig })
+
+    override suspend fun modelInfo(): PromptModelInfo = PromptModelInfo(
+        baseModelName = runCatching { model.getBaseModelName() }.getOrNull(),
+        releaseStage = when (modelConfig.releaseStage) {
+            ModelReleaseStage.STABLE -> "stable"
+            ModelReleaseStage.PREVIEW -> "preview"
+            else -> "unknown_${modelConfig.releaseStage}"
+        },
+        preference = when (modelConfig.preference) {
+            ModelPreference.FULL -> "full"
+            ModelPreference.FAST -> "fast"
+            else -> "unknown_${modelConfig.preference}"
+        },
+        tokenLimit = runCatching { model.getTokenLimit() }.getOrNull(),
+        cachingAvailable = runCatching { model.isCachingFeatureAvailable() }.getOrNull(),
+        structuredOutputAvailable = runCatching { model.isStructuredOutputFeatureAvailable() }.getOrNull()
+    ).also { Napier.d("modelInfo=$it", tag = LOG_TAG) }
 
     override suspend fun checkAvailability(): PromptModelAvailability = when (model.checkStatus()) {
         FeatureStatus.AVAILABLE -> PromptModelAvailability.AVAILABLE
@@ -69,6 +95,18 @@ class OnDevicePromptGenerator : PromptGenerator {
         )
     }
 }
+
+private const val LOG_TAG = "OnDeviceAI"
+
+/** 조회에 실패한 값은 null */
+data class PromptModelInfo(
+    val baseModelName: String?,
+    val releaseStage: String,
+    val preference: String,
+    val tokenLimit: Int?,
+    val cachingAvailable: Boolean?,
+    val structuredOutputAvailable: Boolean?
+)
 
 enum class PromptModelAvailability {
     AVAILABLE,

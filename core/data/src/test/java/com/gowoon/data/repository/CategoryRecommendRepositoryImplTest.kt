@@ -6,6 +6,7 @@ import com.gowoon.genai.PromptGenerationException
 import com.gowoon.genai.PromptGenerator
 import com.gowoon.genai.PromptOutput
 import com.gowoon.genai.PromptModelAvailability
+import com.gowoon.genai.PromptModelInfo
 import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.record.ConsumptionType
@@ -57,6 +58,15 @@ class CategoryRecommendRepositoryImplTest {
         }
 
         override suspend fun warmUp() = Unit
+
+        override suspend fun modelInfo() = PromptModelInfo(
+            baseModelName = "fake-model",
+            releaseStage = "stable",
+            preference = "full",
+            tokenLimit = 4000,
+            cachingAvailable = true,
+            structuredOutputAvailable = false
+        )
 
         var prefixError: Exception? = null
         var truncated = false

@@ -7,6 +7,7 @@ import com.gowoon.genai.ModelDownloadUpdate
 import com.gowoon.genai.PromptGenerationException
 import com.gowoon.genai.PromptGenerator
 import com.gowoon.genai.PromptModelAvailability
+import com.gowoon.genai.PromptModelInfo
 import com.gowoon.genai.PromptOutput
 import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.ondevice.OnDeviceAiStatus
@@ -19,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -45,8 +47,22 @@ class CategoryRecommendRepositoryImpl internal constructor(
     @Volatile
     private var usePrefixCache = true
 
+    /** 추론 로그에 붙일 모델 정보. 처음 AVAILABLE이 되면 한 번 조회한다. */
+    @Volatile
+    private var modelInfo: PromptModelInfo? = null
+
     init {
         scope.launch { refreshStatus() }
+        scope.launch {
+            status.first { it == OnDeviceAiStatus.AVAILABLE }
+            modelInfo = try {
+                generator.modelInfo()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
     }
 
     override fun getStatus(): StateFlow<OnDeviceAiStatus> = status.asStateFlow()
