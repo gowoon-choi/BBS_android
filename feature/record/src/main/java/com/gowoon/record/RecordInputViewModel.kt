@@ -1,5 +1,6 @@
 package com.gowoon.record
 
+import android.os.Bundle
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -180,25 +181,27 @@ class RecordInputViewModel @Inject constructor(
         category: Category? = null,
         failReason: String? = null
     ) {
+        // 시간 값은 GA 맞춤 측정항목(평균 등)으로 집계할 수 있도록 Long으로 보낸다.
+        // 나머지는 측정기준으로 쓰는 값이라 문자열로 보낸다.
+        val params = Bundle().apply {
+            GA4GetRecordType().let { putString(it.first, it.second) }
+            putString("result", result)
+            putLong("latency_ms", latency)
+            category?.let { putString("category", it.getTitle(currentState.type)) }
+            failReason?.let { putString("fail_reason", it) }
+            // 지연을 모델/cold·warm/prefix 조건별로 나눠 보기 위한 값
+            metrics?.let {
+                putString("model_name", it.modelName ?: "unknown")
+                putLong("inference_ms", it.inferenceMillis)
+                putString("call_index", it.callIndex.toString())
+                putString("warmed_up", it.warmedUp.toString())
+                putString("prefix_mode", it.prefixMode.value)
+            }
+        }
         FirebaseAnalyticsUtil.sendEvent(
             trigger = FirebaseAnalyticsUtil.EventTrigger.VIEW,
             eventName = "record_ai_recommend",
-            params = mutableListOf(
-                GA4GetRecordType(),
-                Pair("result", result),
-                Pair("latency_ms", latency.toString())
-            ).apply {
-                category?.let { add(Pair("category", it.getTitle(currentState.type))) }
-                failReason?.let { add(Pair("fail_reason", it)) }
-                // 지연을 모델/cold·warm/prefix 조건별로 나눠 보기 위한 값
-                metrics?.let {
-                    add(Pair("model_name", it.modelName ?: "unknown"))
-                    add(Pair("inference_ms", it.inferenceMillis.toString()))
-                    add(Pair("call_index", it.callIndex.toString()))
-                    add(Pair("warmed_up", it.warmedUp.toString()))
-                    add(Pair("prefix_mode", it.prefixMode.value))
-                }
-            }
+            params = params
         )
     }
 
