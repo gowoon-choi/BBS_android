@@ -9,6 +9,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.gowoon.data.repository.CategoryRecommendRepositoryImpl
 import com.gowoon.genai.OnDevicePromptGenerator
+import com.gowoon.genai.PromptGenerator
+import com.gowoon.genai.PromptOutput
 import com.gowoon.genai.PromptPreference
 import com.gowoon.genai.PromptReleaseStage
 import com.gowoon.model.ondevice.CategoryRecommendResult
@@ -43,6 +45,8 @@ import java.util.Locale
  * - label: 결과 파일명에 붙일 실험 이름 (기본 run)
  * - truncate: 메모를 앞에서부터 N%까지만 잘라 추론할 비율 목록 (예: 30,50,70,90,100, 기본 100)
  *   부분 입력 결과와 전체 입력 결과 비교(2-4)용. 앱의 최소 글자 수와 상관없이 잘린 그대로 추론한다.
+ * - prefix: on | off (기본 on). off면 prefix caching 없이 전체 prompt로 추론한다(prefix 경로 출력 차이 비교).
+ *   repository는 prefix를 쓴 것으로 기록하므로 CSV prefix_mode 대신 prefix_arg 열로 구분한다.
  *
  * 테스트셋 expected가 `*`이면 정답이 없는 입력으로 보고, 유효한 카테고리가 나오면 정답으로 센다(2-2 엣지케이스).
  *
@@ -64,6 +68,7 @@ class CategoryRecommendHarness {
         val preference = PromptPreference.valueOf((args.getString("preference") ?: "full").uppercase())
         val label = args.getString("label") ?: "run"
         val truncates = (args.getString("truncate") ?: "100").split(',').map { it.trim().toInt() }
+        val prefixArg = args.getString("prefix") ?: "on"
 
         val baseDir = File(context.filesDir, "ondevice")
         val testset = HarnessCsv.readTestset(File(baseDir, "testsets/$testsetName"))
@@ -76,7 +81,10 @@ class CategoryRecommendHarness {
             try {
                 runBlocking {
                     val generator = OnDevicePromptGenerator(stage, preference)
-                    val repository = CategoryRecommendRepositoryImpl(generator, scope)
+                    val repository = CategoryRecommendRepositoryImpl(
+                        if (prefixArg == "off") FullPromptGenerator(generator) else generator,
+                        scope
+                    )
                     val status = withTimeout(STATUS_TIMEOUT_MILLIS) {
                         repository.getStatus().first { it != OnDeviceAiStatus.CHECKING }
                     }
@@ -114,7 +122,7 @@ class CategoryRecommendHarness {
                                             metrics?.rawOutput, metrics?.finishReason,
                                             metrics?.inferenceMillis, metrics?.totalMillis, metrics?.callIndex,
                                             metrics?.warmedUp, metrics?.prefixMode?.value, case.memo.length,
-                                            percent, input.length
+                                            percent, input.length, prefixArg
                                         ) + env + thermalStatus(context)
                                     )
                                 )
@@ -155,8 +163,14 @@ class CategoryRecommendHarness {
             "run_id", "label", "round", "id", "type", "expected", "tags",
             "predicted", "correct", "fail_reason", "raw_output", "finish_reason",
             "inference_ms", "total_ms", "call_index", "warmed_up", "prefix_mode", "memo_length",
-            "truncate_percent", "input_length",
+            "truncate_percent", "input_length", "prefix_arg",
             "model_name", "release_stage", "preference", "device", "aicore_version", "thermal_status"
         )
     }
+}
+
+/** prefix를 메모 앞에 붙여 전체 prompt 한 번으로 보낸다(prefix caching 미사용). */
+private class FullPromptGenerator(private val delegate: PromptGenerator) : PromptGenerator by delegate {
+    override suspend fun generate(prompt: String, prefix: String?): PromptOutput =
+        delegate.generate(prefix.orEmpty() + prompt, null)
 }
