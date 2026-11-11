@@ -2,6 +2,7 @@ package com.gowoon.data.repository
 
 import com.gowoon.domain.ondevice.CategoryRecommendPrompt
 import com.gowoon.genai.ModelDownloadUpdate
+import com.gowoon.genai.PromptErrorType
 import com.gowoon.genai.PromptGenerationException
 import com.gowoon.genai.PromptGenerator
 import com.gowoon.genai.PromptOutput
@@ -71,10 +72,11 @@ class CategoryRecommendRepositoryImplTest {
             releaseStage = "stable",
             preference = "full",
             tokenLimit = 4000,
-            cachingAvailable = true,
+            cachingAvailable = cachingAvailable,
             structuredOutputAvailable = false
         )
 
+        var cachingAvailable: Boolean? = true
         var prefixError: Exception? = null
         var truncated = false
 
@@ -108,6 +110,9 @@ class CategoryRecommendRepositoryImplTest {
             backgroundScope.launch { repository.getDownloadResults().collect { results += it } }
             runCurrent()
         }
+
+    private fun cacheError() =
+        PromptGenerationException(errorCode = -103, type = PromptErrorType.CACHE, cause = RuntimeException("prefix cache processing error"))
 
     /** 결과 자체만 비교할 때 측정값을 뺀다. */
     private fun CategoryRecommendResult.withoutMetrics(): CategoryRecommendResult = when (this) {
@@ -278,7 +283,7 @@ class CategoryRecommendRepositoryImplTest {
     @Test
     fun startDownload_generationException_emitsErrorCodeAsReason() = runTest {
         val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
-            .apply { downloadError = PromptGenerationException(errorCode = 601, cause = RuntimeException("binding")) }
+            .apply { downloadError = PromptGenerationException(errorCode = 601, type = PromptErrorType.TRANSIENT, cause = RuntimeException("binding")) }
         val repository = repository(generator)
         val results = collectDownloadResults(repository)
 
@@ -365,7 +370,7 @@ class CategoryRecommendRepositoryImplTest {
     @Test
     fun recommend_generationError_reportsErrorCode() = runTest {
         val generator = FakePromptGenerator()
-        generator.generateError = PromptGenerationException(errorCode = 9, cause = RuntimeException("busy"))
+        generator.generateError = PromptGenerationException(errorCode = 9, type = PromptErrorType.TRANSIENT, cause = RuntimeException("busy"))
         val repository = repository(generator)
         assertEquals(
             CategoryRecommendResult.Failure("error_9"),
@@ -384,9 +389,9 @@ class CategoryRecommendRepositoryImplTest {
     }
 
     @Test
-    fun recommend_prefixFails_retriesWithFullPromptAndStopsUsingPrefix() = runTest {
+    fun recommend_prefixCacheError_retriesWithFullPromptAndStopsUsingPrefix() = runTest {
         val generator = FakePromptGenerator(output = "HEALING")
-        generator.prefixError = IllegalStateException("prefix caching unsupported")
+        generator.prefixError = cacheError()
         val repository = repository(generator)
 
         assertEquals(
@@ -399,6 +404,36 @@ class CategoryRecommendRepositoryImplTest {
         generator.requests.clear()
         repository.recommend(ConsumptionType.GOOD, "책을 샀다")
         assertEquals(listOf(null to CategoryRecommendPrompt.build(ConsumptionType.GOOD, "책을 샀다").fullText), generator.requests)
+    }
+
+    @Test
+    fun recommend_prefixNonCacheError_doesNotFallbackAndKeepsPrefix() = runTest {
+        val generator = FakePromptGenerator(output = "HEALING")
+        generator.prefixError = PromptGenerationException(errorCode = 9, type = PromptErrorType.TRANSIENT, cause = RuntimeException("busy"))
+        val repository = repository(generator)
+
+        val first = repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        assertEquals("error_9", (first as CategoryRecommendResult.Failure).reason)
+        assertEquals(1, generator.generateCalls)
+
+        // 일시적인 오류였으므로 다음 요청도 prefix caching을 쓴다.
+        generator.prefixError = null
+        repository.recommend(ConsumptionType.GOOD, "책을 샀다")
+        assertEquals(
+            CategoryRecommendPrompt.build(ConsumptionType.GOOD, "책을 샀다").prefix to "책을 샀다",
+            generator.requests.last()
+        )
+    }
+
+    @Test
+    fun recommend_cachingUnavailable_usesFullPromptFromStart() = runTest {
+        val generator = FakePromptGenerator(output = "HEALING").apply { cachingAvailable = false }
+        val repository = repository(generator)
+
+        val metrics = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
+
+        assertEquals(PrefixMode.OFF, metrics?.prefixMode)
+        assertEquals(listOf(null to CategoryRecommendPrompt.build(ConsumptionType.GOOD, "반신욕 했다").fullText), generator.requests)
     }
 
     @Test
@@ -452,7 +487,7 @@ class CategoryRecommendRepositoryImplTest {
     fun recommend_prefixFallback_measuresLastAttemptAndTotal() = runTest {
         val generator = FakePromptGenerator(output = "HEALING").apply {
             generateMillis = 100
-            prefixError = IllegalStateException("prefix caching unsupported")
+            prefixError = cacheError()
         }
         val repository = repository(generator)
 
@@ -469,8 +504,7 @@ class CategoryRecommendRepositoryImplTest {
     fun recommend_generationError_keepsMetricsWithoutFinishReason() = runTest {
         val generator = FakePromptGenerator().apply {
             generateMillis = 50
-            generateError = PromptGenerationException(errorCode = 9, cause = RuntimeException("busy"))
-            prefixError = generateError
+            generateError = PromptGenerationException(errorCode = 9, type = PromptErrorType.TRANSIENT, cause = RuntimeException("busy"))
         }
         val repository = repository(generator)
 
@@ -478,8 +512,9 @@ class CategoryRecommendRepositoryImplTest {
 
         assertEquals(null, metrics?.finishReason)
         assertEquals(null, metrics?.rawOutput)
-        assertEquals(PrefixMode.FALLBACK, metrics?.prefixMode)
-        assertEquals(100L, metrics?.totalMillis)
+        // prefix 캐시 오류가 아니면 전체 prompt로 재시도하지 않는다.
+        assertEquals(PrefixMode.ON, metrics?.prefixMode)
+        assertEquals(50L, metrics?.totalMillis)
     }
 
     @Test

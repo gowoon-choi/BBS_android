@@ -9,4 +9,6 @@ android {
 dependencies {
     implementation(libs.mlkit.genai.prompt)
     implementation(libs.kotlinx.coroutine.android)
+
+    testImplementation(libs.junit)
 }

@@ -4,6 +4,7 @@ import com.gowoon.domain.ondevice.CategoryRecommendPrompt
 import com.gowoon.domain.ondevice.RecommendPrompt
 import com.gowoon.domain.repository.CategoryRecommendRepository
 import com.gowoon.genai.ModelDownloadUpdate
+import com.gowoon.genai.PromptErrorType
 import com.gowoon.genai.PromptGenerationException
 import com.gowoon.genai.PromptGenerator
 import com.gowoon.genai.PromptModelAvailability
@@ -82,6 +83,8 @@ class CategoryRecommendRepositoryImpl internal constructor(
             } catch (e: Exception) {
                 null
             }
+            // 지원 여부를 확인할 수 있으면 실패로 추정하지 않고 처음부터 정한다(확인 실패 시 시도해 본다).
+            if (modelInfo?.cachingAvailable == false) usePrefixCache = false
         }
     }
 
@@ -208,20 +211,19 @@ class CategoryRecommendRepositoryImpl internal constructor(
 
     /**
      * prefix caching은 실험 기능이라 일부 기기에서만 동작한다.
-     * prefix 요청이 실패했는데 전체 prompt로는 성공하면 이 기기는 prefix caching을 쓰지 않는다.
+     * 지원 여부는 modelInfo(cachingAvailable)로 먼저 정하고, prefix 캐시 처리 오류([PromptErrorType.CACHE])가 나면
+     * 그때만 전체 prompt로 다시 시도하고 이후 prefix를 쓰지 않는다.
+     * 다른 오류(BUSY 등 일시적인 실패 포함)는 prefix 문제가 아니므로 그대로 실패로 돌려준다.
      */
     private suspend fun generate(prompt: RecommendPrompt, trace: InferenceTrace): PromptOutput {
         if (usePrefixCache) {
             try {
                 return trace.attempt(PrefixMode.ON) { generator.generate(prompt = prompt.memo, prefix = prompt.prefix) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // 전체 prompt로 다시 시도한다.
+            } catch (e: PromptGenerationException) {
+                if (e.type != PromptErrorType.CACHE) throw e
             }
-            val output = trace.attempt(PrefixMode.FALLBACK) { generator.generate(prompt.fullText) }
             usePrefixCache = false
-            return output
+            return trace.attempt(PrefixMode.FALLBACK) { generator.generate(prompt.fullText) }
         }
         return trace.attempt(PrefixMode.OFF) { generator.generate(prompt.fullText) }
     }

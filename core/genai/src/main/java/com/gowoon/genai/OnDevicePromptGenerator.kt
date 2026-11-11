@@ -90,7 +90,7 @@ class OnDevicePromptGenerator(
         }
     }.catch { e ->
         // 실패 신호 대신 예외로 끝나는 경우에도 error code를 잃지 않는다.
-        throw if (e is GenAiException) PromptGenerationException(errorCode = e.errorCode, cause = e) else e
+        throw if (e is GenAiException) e.toPromptGenerationException() else e
     }
 
     override suspend fun warmUp() {
@@ -107,7 +107,7 @@ class OnDevicePromptGenerator(
         val response = try {
             model.generateContent(request)
         } catch (e: GenAiException) {
-            throw PromptGenerationException(errorCode = e.errorCode, cause = e)
+            throw e.toPromptGenerationException()
         }
         val candidate = response.candidates.firstOrNull()
         return PromptOutput(
@@ -166,5 +166,3 @@ data class PromptOutput(val text: String, val finishReason: String) {
     }
 }
 
-/** ML Kit GenAiException의 error code를 SDK 타입 없이 전달한다. */
-class PromptGenerationException(val errorCode: Int, cause: Throwable) : Exception(cause)
