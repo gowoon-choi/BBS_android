@@ -12,6 +12,7 @@ import com.google.mlkit.genai.prompt.PromptPrefix
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
 import com.google.mlkit.genai.prompt.generationConfig
+import com.google.mlkit.genai.prompt.modelConfig
 import io.github.aakira.napier.Napier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -34,6 +35,20 @@ interface PromptGenerator {
 class OnDevicePromptGenerator(
     private val modelConfig: ModelConfig = ModelConfig.DEFAULT
 ) : PromptGenerator {
+    /** SDK 타입 없이 모델 조합을 고를 때 쓴다(평가 하네스 등). */
+    constructor(releaseStage: PromptReleaseStage, preference: PromptPreference) : this(
+        modelConfig {
+            this.releaseStage = when (releaseStage) {
+                PromptReleaseStage.STABLE -> ModelReleaseStage.STABLE
+                PromptReleaseStage.PREVIEW -> ModelReleaseStage.PREVIEW
+            }
+            this.preference = when (preference) {
+                PromptPreference.FULL -> ModelPreference.FULL
+                PromptPreference.FAST -> ModelPreference.FAST
+            }
+        }
+    )
+
     private val model = Generation.getClient(generationConfig { modelConfig = this@OnDevicePromptGenerator.modelConfig })
 
     override suspend fun modelInfo(): PromptModelInfo = PromptModelInfo(
@@ -102,6 +117,10 @@ class OnDevicePromptGenerator(
 }
 
 private const val LOG_TAG = "OnDeviceAI"
+
+enum class PromptReleaseStage { STABLE, PREVIEW }
+
+enum class PromptPreference { FULL, FAST }
 
 /** 조회에 실패한 값은 null */
 data class PromptModelInfo(
