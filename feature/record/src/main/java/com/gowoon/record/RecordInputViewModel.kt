@@ -1,6 +1,7 @@
 package com.gowoon.record
 
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -48,6 +49,9 @@ class RecordInputViewModel @Inject constructor(
     private val type = savedStateHandle.toRoute<RecordInputNavigationRoute>().type
     private val consumption = savedStateHandle.toRoute<RecordInputNavigationRoute>().consumption
     private val screenType = savedStateHandle.toRoute<RecordInputNavigationRoute>().screenType
+
+    // 기록 소요 시간(진입 → 완료) 측정 시작 시점
+    private val enteredAt = SystemClock.elapsedRealtime()
 
     private val recommendationController = CategoryRecommendationController(
         scope = viewModelScope,
@@ -231,6 +235,15 @@ class RecordInputViewModel @Inject constructor(
     }
 
     fun GA4GetRecord(): Pair<String, String> = Pair("record", currentState.memo.text.toString())
+
+    // 기록 소요 시간과 추론 횟수. 추천 여부(recommend_outcome)별로 비교한다. 수정 모드는 제외한다.
+    fun GA4GetRecommendNumbers(): List<Pair<String, Long>> {
+        if (consumption != null) return emptyList()
+        return listOf(
+            Pair("record_duration_ms", SystemClock.elapsedRealtime() - enteredAt),
+            Pair("inference_count", recommendationController.inferenceCount.toLong())
+        )
+    }
 
     // 추천 수락률 측정용. 수정 모드는 추천 대상이 아니므로 제외한다.
     fun GA4GetRecommendParams(): List<Pair<String, String>> {

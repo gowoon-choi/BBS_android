@@ -242,7 +242,8 @@ internal fun RecordInputScreen(
                         ).apply {
                             viewModel.GA4GetCategory()?.let { add(it) }
                             addAll(viewModel.GA4GetRecommendParams())
-                        }
+                        },
+                        numbers = viewModel.GA4GetRecommendNumbers()
                     )
                     onClickDone(
                         InputToMainArgumentKey,

@@ -94,6 +94,24 @@ class CategoryRecommendationControllerTest {
     }
 
     @Test
+    fun inferenceCount_countsEveryInferenceIncludingRetries() = runTest {
+        val recorder = Recorder().apply { result = null }
+        val controller = controller(recorder)
+        assertEquals(0, controller.inferenceCount)
+
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        recorder.result = GoodCategory.HEALING
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        // 성공 후에는 추론하지 않으므로 늘지 않는다.
+        controller.onKeyboardClosed(type, "$longText 다시 씀")
+        runCurrent()
+
+        assertEquals(2, controller.inferenceCount)
+    }
+
+    @Test
     fun failure_allowsRetryOnNextTrigger() = runTest {
         val recorder = Recorder().apply { result = null }
         val controller = controller(recorder)

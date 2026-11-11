@@ -24,6 +24,10 @@ internal class CategoryRecommendationController(
 ) {
     var enabled: Boolean = false
 
+    /** 이 화면에서 실행한 추론 횟수(실패 후 재시도 포함). 트리거 정책 분석용 */
+    var inferenceCount: Int = 0
+        private set
+
     private var finished = false
     private var debounceJob: Job? = null
     private var inferenceJob: Job? = null
@@ -61,6 +65,7 @@ internal class CategoryRecommendationController(
 
     private fun infer(type: ConsumptionType, text: String) {
         if (!canInfer(text)) return
+        inferenceCount++
         inferenceJob = scope.launch {
             val startedAt = now()
             val result = recommend(type, text)
