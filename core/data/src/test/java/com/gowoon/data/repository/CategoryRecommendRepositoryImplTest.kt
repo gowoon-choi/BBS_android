@@ -47,6 +47,7 @@ class CategoryRecommendRepositoryImplTest {
         var downloadError: Exception? = null
 
         override suspend fun checkAvailability(): PromptModelAvailability {
+            now += checkMillis
             checkError?.let { throw it }
             val result = availability
             checkGate?.await()
@@ -80,6 +81,9 @@ class CategoryRecommendRepositoryImplTest {
         // 추론 시간 측정용 가짜 시계. generate 1회마다 generateMillis만큼 흐른다.
         var now = 0L
         var generateMillis = 0L
+
+        // 상태 확인(AICore checkStatus) 1회마다 흐르는 시간
+        var checkMillis = 0L
         val requests = mutableListOf<Pair<String?, String>>()
 
         override suspend fun generate(prompt: String, prefix: String?): PromptOutput {
@@ -192,6 +196,37 @@ class CategoryRecommendRepositoryImplTest {
         runCurrent()
 
         assertEquals(listOf(OnDeviceAiDownloadResult.Completed(durationMillis = 5_000, resumed = false)), results)
+    }
+
+    @Test
+    fun startDownload_completed_durationExcludesStatusCheckAfterCompletion() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        val results = collectDownloadResults(repository)
+
+        repository.startDownload()
+        runCurrent()
+        generator.checkMillis = 50
+        generator.now = 1_000
+        generator.downloadGate.complete(ModelDownloadUpdate.Completed)
+        runCurrent()
+
+        // 완료 신호를 받은 시점까지만 센다(그 뒤 상태 확인 50ms는 빼야 한다).
+        assertEquals(1_000L, results.single().durationMillis)
+    }
+
+    @Test
+    fun startDownload_flowEndsWithoutResult_durationExcludesStatusCheck() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        val results = collectDownloadResults(repository)
+        generator.endDownloadWithoutResult = true
+        generator.checkMillis = 50
+
+        repository.startDownload()
+        runCurrent()
+
+        assertEquals(0L, results.single().durationMillis)
     }
 
     @Test

@@ -66,7 +66,9 @@ class CategoryRecommendRepositoryImpl internal constructor(
     @Volatile
     private var warmedUp = false
 
-    // 구독자가 잠깐 늦어도 결과를 잃지 않도록 버퍼를 둔다(다운로드는 드물게 일어난다).
+    // 다운로드가 끝날 때마다 한 번 내보내는 이벤트(replay 없음: 구독 전에 끝난 결과는 받지 못한다).
+    // tryEmit이 suspend 없이 성공하려면 버퍼가 필요하다. 다운로드는 동시에 하나만 진행되므로 1이면 충분하다.
+    // emit(suspend) 대신 tryEmit을 쓰는 이유: 구독자가 처리할 때까지 downloadJob이 active로 남지 않게 한다.
     private val downloadResults = MutableSharedFlow<OnDeviceAiDownloadResult>(extraBufferCapacity = DOWNLOAD_RESULT_BUFFER)
 
     init {
@@ -107,8 +109,12 @@ class CategoryRecommendRepositoryImpl internal constructor(
             if (downloadJob?.isActive == true) return
             status.value = OnDeviceAiStatus.DOWNLOADING
             val startedAt = elapsedMillis()
-            fun completed() = OnDeviceAiDownloadResult.Completed(elapsedMillis() - startedAt, resumed)
-            fun failed(reason: String) = OnDeviceAiDownloadResult.Failed(reason, elapsedMillis() - startedAt, resumed)
+            // 소요 시간은 끝난 시점(endedAt)까지만 센다. 그 뒤의 상태 확인(fetchStatus IPC)은 포함하지 않는다.
+            fun completed(endedAt: Long = elapsedMillis()) =
+                OnDeviceAiDownloadResult.Completed(endedAt - startedAt, resumed)
+
+            fun failed(reason: String, endedAt: Long = elapsedMillis()) =
+                OnDeviceAiDownloadResult.Failed(reason, endedAt - startedAt, resumed)
 
             downloadJob = scope.launch {
                 var result: OnDeviceAiDownloadResult? = null
@@ -116,8 +122,8 @@ class CategoryRecommendRepositoryImpl internal constructor(
                     generator.download().collect { update ->
                         when (update) {
                             ModelDownloadUpdate.Completed -> {
-                                status.value = fetchStatus()
                                 result = completed()
+                                status.value = fetchStatus()
                             }
 
                             is ModelDownloadUpdate.Failed -> {
@@ -132,10 +138,11 @@ class CategoryRecommendRepositoryImpl internal constructor(
                         }
                     }
                     // 완료/실패 신호 없이 Flow가 끝난 경우, 시스템의 실제 상태로 맞춘다.
+                    val endedAt = elapsedMillis()
                     if (status.value == OnDeviceAiStatus.DOWNLOADING) status.value = fetchStatus()
                     if (result == null) {
-                        result = if (status.value == OnDeviceAiStatus.AVAILABLE) completed()
-                        else failed(OnDeviceAiDownloadResult.Failed.ENDED_WITHOUT_RESULT)
+                        result = if (status.value == OnDeviceAiStatus.AVAILABLE) completed(endedAt)
+                        else failed(OnDeviceAiDownloadResult.Failed.ENDED_WITHOUT_RESULT, endedAt)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -146,7 +153,9 @@ class CategoryRecommendRepositoryImpl internal constructor(
                     status.value = OnDeviceAiStatus.DOWNLOADABLE
                     result = failed(OnDeviceAiDownloadResult.Failed.UNKNOWN_ERROR)
                 }
-                result?.let { downloadResults.tryEmit(it) }
+                result?.let {
+                    if (!downloadResults.tryEmit(it)) Napier.w("download result dropped: $it", tag = LOG_TAG)
+                }
             }
         }
     }
@@ -271,4 +280,4 @@ class CategoryRecommendRepositoryImpl internal constructor(
 }
 
 private const val LOG_TAG = "OnDeviceAI"
-private const val DOWNLOAD_RESULT_BUFFER = 8
+private const val DOWNLOAD_RESULT_BUFFER = 1
