@@ -1,6 +1,7 @@
 package com.gowoon.record.recommend
 
 import com.gowoon.model.ondevice.CategoryRecommendResult
+import com.gowoon.model.ondevice.RetryPolicy
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.GoodCategory
@@ -23,6 +24,7 @@ class CategoryRecommendationControllerTest {
         var failed = 0
         val failReasons = mutableListOf<String>()
         var result: Category? = GoodCategory.HEALING
+        var retry: RetryPolicy = RetryPolicy.NEXT_TRIGGER
         var gate: CompletableDeferred<Unit>? = null
     }
 
@@ -33,7 +35,7 @@ class CategoryRecommendationControllerTest {
                 recorder.requests += text
                 recorder.gate?.await()
                 recorder.result?.let { CategoryRecommendResult.Success(it) }
-                    ?: CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.PARSE_FAIL)
+                    ?: CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.PARSE_FAIL, retry = recorder.retry)
             },
             now = { testScheduler.currentTime },
             onRecommended = { category, _, _ -> recorder.recommended += category },
@@ -109,6 +111,57 @@ class CategoryRecommendationControllerTest {
         runCurrent()
 
         assertEquals(2, controller.inferenceCount)
+    }
+
+    @Test
+    fun retryOnTextChange_skipsSameTextAndRetriesChangedText() = runTest {
+        val recorder = Recorder().apply { result = null; retry = RetryPolicy.ON_TEXT_CHANGE }
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+
+        // 같은 메모로는 같은 결과가 나오므로 다시 추론하지 않는다(앞뒤 공백 차이도 같은 메모).
+        controller.onKeyboardClosed(type, "$longText ")
+        runCurrent()
+        assertEquals(1, recorder.requests.size)
+
+        recorder.result = GoodCategory.HEALING
+        controller.onKeyboardClosed(type, "$longText 다시 씀")
+        runCurrent()
+        assertEquals(listOf(longText, "$longText 다시 씀"), recorder.requests)
+        assertEquals(listOf<Category>(GoodCategory.HEALING), recorder.recommended)
+    }
+
+    @Test
+    fun retryStop_stopsFurtherInference() = runTest {
+        val recorder = Recorder().apply { result = null; retry = RetryPolicy.STOP }
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+
+        controller.onMemoChanged(type, "$longText 다시 씀")
+        waitDebounce()
+        controller.onKeyboardClosed(type, "$longText 또 씀")
+        runCurrent()
+
+        assertEquals(1, recorder.requests.size)
+    }
+
+    @Test
+    fun retryStop_resumesWhenRecommendationBecomesAvailableAgain() = runTest {
+        val recorder = Recorder().apply { result = null; retry = RetryPolicy.STOP }
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+
+        // 상태 재확인으로 쓸 수 없게 됐다가(예: 모델 삭제) 다시 쓸 수 있게 되면 추론을 재개한다.
+        recorder.result = GoodCategory.HEALING
+        controller.updateEnabled(enabled = false, type = type, text = longText)
+        controller.updateEnabled(enabled = true, type = type, text = longText)
+        runCurrent()
+
+        assertEquals(2, recorder.requests.size)
+        assertEquals(listOf<Category>(GoodCategory.HEALING), recorder.recommended)
     }
 
     @Test

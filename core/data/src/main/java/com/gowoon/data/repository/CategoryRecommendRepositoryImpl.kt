@@ -15,6 +15,7 @@ import com.gowoon.model.ondevice.InferenceMetrics
 import com.gowoon.model.ondevice.OnDeviceAiDownloadResult
 import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.ondevice.PrefixMode
+import com.gowoon.model.ondevice.RetryPolicy
 import com.gowoon.model.record.ConsumptionType
 import io.github.aakira.napier.Napier
 import kotlinx.coroutines.CancellationException
@@ -187,13 +188,20 @@ class CategoryRecommendRepositoryImpl internal constructor(
             CategoryRecommendPrompt.parse(type, output.text)
                 ?.let { CategoryRecommendResult.Success(it) }
                 ?: CategoryRecommendResult.Failure(
-                    if (output.truncated) CategoryRecommendResult.Failure.MAX_TOKENS
-                    else CategoryRecommendResult.Failure.PARSE_FAIL
+                    reason = if (output.truncated) CategoryRecommendResult.Failure.MAX_TOKENS
+                    else CategoryRecommendResult.Failure.PARSE_FAIL,
+                    // temperature 0이라 같은 메모로 다시 돌려도 같은 결과가 나온다.
+                    retry = RetryPolicy.ON_TEXT_CHANGE
                 )
         } catch (e: CancellationException) {
             throw e
         } catch (e: PromptGenerationException) {
-            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.generationError(e.errorCode))
+            // 기능을 쓸 수 없다는 오류면 상태를 다시 확인해 화면의 추천 모드도 맞춘다.
+            if (e.type == PromptErrorType.UNAVAILABLE) scope.launch { refreshStatus() }
+            CategoryRecommendResult.Failure(
+                reason = CategoryRecommendResult.Failure.generationError(e.errorCode),
+                retry = e.type.retryPolicy()
+            )
         } catch (e: Exception) {
             CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.UNKNOWN_ERROR)
         }
@@ -283,3 +291,13 @@ class CategoryRecommendRepositoryImpl internal constructor(
 
 private const val LOG_TAG = "OnDeviceAI"
 private const val DOWNLOAD_RESULT_BUFFER = 1
+
+/** 생성 오류 종류별 재시도 정책 */
+private fun PromptErrorType.retryPolicy(): RetryPolicy = when (this) {
+    // 다음 트리거에서 다시 시도한다. CACHE는 fallback까지 실패한 경우라 일시적인 실패로 본다.
+    PromptErrorType.TRANSIENT, PromptErrorType.CACHE -> RetryPolicy.NEXT_TRIGGER
+    // temperature 0이라 같은 메모로는 같은 결과가 나오므로 메모가 바뀌었을 때만 다시 시도한다.
+    PromptErrorType.INVALID_INPUT -> RetryPolicy.ON_TEXT_CHANGE
+    // 기능을 쓸 수 없거나 할당량을 넘었으면 이 화면에서는 추론을 멈춘다.
+    PromptErrorType.UNAVAILABLE, PromptErrorType.QUOTA -> RetryPolicy.STOP
+}

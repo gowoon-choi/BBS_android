@@ -11,10 +11,14 @@ sealed interface CategoryRecommendResult {
         override val metrics: InferenceMetrics? = null
     ) : CategoryRecommendResult
 
-    /** [reason]은 GA 실패 원인 분석용 값이다. 생성 오류는 "error_<code>" 형태로 남긴다. */
+    /**
+     * [reason]은 GA 실패 원인 분석용 값이다. 생성 오류는 "error_<code>" 형태로 남긴다.
+     * [retry]는 실패 성격에 따라 같은 화면에서 다시 추론할지를 알려준다.
+     */
     data class Failure(
         val reason: String,
-        override val metrics: InferenceMetrics? = null
+        override val metrics: InferenceMetrics? = null,
+        val retry: RetryPolicy = RetryPolicy.NEXT_TRIGGER
     ) : CategoryRecommendResult {
         companion object {
             const val UNAVAILABLE = "unavailable" // 모델을 쓸 수 없는 상태
@@ -25,6 +29,13 @@ sealed interface CategoryRecommendResult {
             fun generationError(code: Int): String = "error_$code"
         }
     }
+}
+
+/** 추천 실패 후 다시 추론할지에 대한 정책 */
+enum class RetryPolicy {
+    NEXT_TRIGGER, // 일시적인 실패: 다음 트리거(입력 멈춤, 키보드 닫힘)에서 다시 시도
+    ON_TEXT_CHANGE, // 이 입력으로는 안 되는 실패: 메모가 바뀌었을 때만 다시 시도(temperature 0이라 같은 입력은 같은 결과)
+    STOP // 기능을 쓸 수 없거나 할당량 초과: 이 화면에서는 더 이상 추론하지 않음
 }
 
 /**

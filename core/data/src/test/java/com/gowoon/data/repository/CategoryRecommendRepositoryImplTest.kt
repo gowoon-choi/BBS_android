@@ -12,6 +12,7 @@ import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.ondevice.InferenceMetrics
 import com.gowoon.model.ondevice.OnDeviceAiDownloadResult
 import com.gowoon.model.ondevice.PrefixMode
+import com.gowoon.model.ondevice.RetryPolicy
 import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.GoodCategory
@@ -49,6 +50,7 @@ class CategoryRecommendRepositoryImplTest {
 
         override suspend fun checkAvailability(): PromptModelAvailability {
             now += checkMillis
+            checkCalls++
             checkError?.let { throw it }
             val result = availability
             checkGate?.await()
@@ -76,6 +78,7 @@ class CategoryRecommendRepositoryImplTest {
             structuredOutputAvailable = false
         )
 
+        var checkCalls = 0
         var cachingAvailable: Boolean? = true
         var prefixError: Exception? = null
         var truncated = false
@@ -352,7 +355,7 @@ class CategoryRecommendRepositoryImplTest {
         val generator = FakePromptGenerator(output = "카테고리를 모르겠어요")
         val repository = repository(generator)
         assertEquals(
-            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.PARSE_FAIL),
+            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.PARSE_FAIL, retry = RetryPolicy.ON_TEXT_CHANGE),
             repository.recommend(ConsumptionType.GOOD, "반신욕 했다").withoutMetrics()
         )
     }
@@ -362,7 +365,7 @@ class CategoryRecommendRepositoryImplTest {
         val generator = FakePromptGenerator(output = "MEANINGL").apply { truncated = true }
         val repository = repository(generator)
         assertEquals(
-            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.MAX_TOKENS),
+            CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.MAX_TOKENS, retry = RetryPolicy.ON_TEXT_CHANGE),
             repository.recommend(ConsumptionType.BAD, "괜히 샀다").withoutMetrics()
         )
     }
@@ -434,6 +437,50 @@ class CategoryRecommendRepositoryImplTest {
 
         assertEquals(PrefixMode.OFF, metrics?.prefixMode)
         assertEquals(listOf(null to CategoryRecommendPrompt.build(ConsumptionType.GOOD, "반신욕 했다").fullText), generator.requests)
+    }
+
+    @Test
+    fun recommend_retryPolicy_followsErrorType() = runTest {
+        val generator = FakePromptGenerator()
+        val repository = repository(generator)
+        suspend fun policyOf(type: PromptErrorType): RetryPolicy {
+            generator.generateError = PromptGenerationException(errorCode = 0, type = type, cause = RuntimeException())
+            return (repository.recommend(ConsumptionType.GOOD, "반신욕 했다") as CategoryRecommendResult.Failure).retry
+        }
+
+        assertEquals(RetryPolicy.NEXT_TRIGGER, policyOf(PromptErrorType.TRANSIENT))
+        assertEquals(RetryPolicy.ON_TEXT_CHANGE, policyOf(PromptErrorType.INVALID_INPUT))
+        assertEquals(RetryPolicy.STOP, policyOf(PromptErrorType.QUOTA))
+    }
+
+    @Test
+    fun recommend_unavailableError_stopsAndRefreshesStatus() = runTest {
+        val generator = FakePromptGenerator()
+        val repository = repository(generator)
+        val checksBefore = generator.checkCalls
+        generator.generateError = PromptGenerationException(errorCode = 8, type = PromptErrorType.UNAVAILABLE, cause = RuntimeException("not available"))
+        generator.availability = PromptModelAvailability.DOWNLOADABLE
+
+        val result = repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        runCurrent()
+
+        assertEquals(RetryPolicy.STOP, (result as CategoryRecommendResult.Failure).retry)
+        assertEquals(checksBefore + 1, generator.checkCalls)
+        assertEquals(OnDeviceAiStatus.DOWNLOADABLE, repository.getStatus().value)
+    }
+
+    @Test
+    fun recommend_quotaError_stopsWithoutRefreshingStatus() = runTest {
+        val generator = FakePromptGenerator()
+        val repository = repository(generator)
+        val checksBefore = generator.checkCalls
+        generator.generateError = PromptGenerationException(errorCode = 27, type = PromptErrorType.QUOTA, cause = RuntimeException("quota"))
+
+        val result = repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
+        runCurrent()
+
+        assertEquals(RetryPolicy.STOP, (result as CategoryRecommendResult.Failure).retry)
+        assertEquals(checksBefore, generator.checkCalls)
     }
 
     @Test
