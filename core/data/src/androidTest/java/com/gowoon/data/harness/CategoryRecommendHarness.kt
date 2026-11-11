@@ -1,0 +1,148 @@
+package com.gowoon.data.harness
+
+import android.content.Context
+import android.os.Build
+import android.os.PowerManager
+import android.util.Log
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.gowoon.data.repository.CategoryRecommendRepositoryImpl
+import com.gowoon.genai.OnDevicePromptGenerator
+import com.gowoon.genai.PromptPreference
+import com.gowoon.genai.PromptReleaseStage
+import com.gowoon.model.ondevice.CategoryRecommendResult
+import com.gowoon.model.ondevice.OnDeviceAiStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 온디바이스 카테고리 추천 평가 하네스.
+ *
+ * 테스트셋 CSV를 실제 추론 경로(CategoryRecommendRepositoryImpl.recommend)로 일괄 실행하고
+ * 결과를 CSV로 남긴다. `am instrument` 1회 = 테스트 프로세스 1개라서 실행마다 앱 쪽은 cold 상태로 시작한다.
+ *
+ * 인자(-e key value)
+ * - testset: 테스트셋 파일명 (기본 testset_v0.csv, 위치: <files>/ondevice/testsets/)
+ * - repeat: 테스트셋 반복 횟수 (기본 1)
+ * - warmup: 시작 전에 warmUp 호출 여부 (기본 true)
+ * - stage: stable | preview (기본 stable)
+ * - preference: full | fast (기본 full)
+ * - label: 결과 파일명에 붙일 실험 이름 (기본 run)
+ *
+ * 결과: <files>/ondevice/results/<시각>_<label>.csv
+ * <files> = 테스트 APK 내부 저장소(/data/data/com.gowoon.data.test/files).
+ * shell이 만든 외부 저장소 파일은 앱이 읽지 못하므로 `adb shell run-as com.gowoon.data.test`로 넣고 꺼낸다.
+ */
+@RunWith(AndroidJUnit4::class)
+class CategoryRecommendHarness {
+
+    @Test
+    fun run() {
+        val args = InstrumentationRegistry.getArguments()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val testsetName = args.getString("testset") ?: "testset_v0.csv"
+        val repeatCount = args.getString("repeat")?.toInt() ?: 1
+        val warmUp = args.getString("warmup")?.toBoolean() ?: true
+        val stage = PromptReleaseStage.valueOf((args.getString("stage") ?: "stable").uppercase())
+        val preference = PromptPreference.valueOf((args.getString("preference") ?: "full").uppercase())
+        val label = args.getString("label") ?: "run"
+
+        val baseDir = File(context.filesDir, "ondevice")
+        val testset = HarnessCsv.readTestset(File(baseDir, "testsets/$testsetName"))
+        val runId = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val output = File(baseDir, "results/${runId}_$label.csv").apply { parentFile?.mkdirs() }
+
+        // AICore는 foreground 앱의 추론만 허용하므로 실행 내내 화면을 띄워 둔다.
+        ActivityScenario.launch(HarnessActivity::class.java).use {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                runBlocking {
+                    val generator = OnDevicePromptGenerator(stage, preference)
+                    val repository = CategoryRecommendRepositoryImpl(generator, scope)
+                    val status = withTimeout(STATUS_TIMEOUT_MILLIS) {
+                        repository.getStatus().first { it != OnDeviceAiStatus.CHECKING }
+                    }
+                    assertEquals("모델을 쓸 수 없는 상태", OnDeviceAiStatus.AVAILABLE, status)
+
+                    val modelInfo = generator.modelInfo()
+                    val env = listOf(
+                        modelInfo.baseModelName, modelInfo.releaseStage, modelInfo.preference,
+                        Build.MODEL, aiCoreVersion(context)
+                    )
+                    if (warmUp) repository.warmUp()
+
+                    output.bufferedWriter().use { writer ->
+                        writer.appendLine(HarnessCsv.row(HEADER))
+                        var correct = 0
+                        var total = 0
+                        repeat(repeatCount) { round ->
+                            testset.forEach { case ->
+                                val result = repository.recommend(case.type, case.memo)
+                                val metrics = result.metrics
+                                val predicted = (result as? CategoryRecommendResult.Success)
+                                    ?.let { (it.category as Enum<*>).name }
+                                val isCorrect = predicted != null && predicted in case.expected
+                                total++
+                                if (isCorrect) correct++
+                                writer.appendLine(
+                                    HarnessCsv.row(
+                                        listOf(
+                                            runId, label, round + 1, case.id, case.type.name,
+                                            case.expected.joinToString("|"), case.tags.joinToString("|"),
+                                            predicted, if (isCorrect) 1 else 0,
+                                            (result as? CategoryRecommendResult.Failure)?.reason,
+                                            metrics?.rawOutput, metrics?.finishReason,
+                                            metrics?.inferenceMillis, metrics?.totalMillis, metrics?.callIndex,
+                                            metrics?.warmedUp, metrics?.prefixMode?.value, case.memo.length
+                                        ) + env + thermalStatus(context)
+                                    )
+                                )
+                                writer.flush()
+                            }
+                        }
+                        Log.i(LOG_TAG, "done label=$label model=${modelInfo.baseModelName} accuracy=$correct/$total output=${output.absolutePath}")
+                    }
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    private fun aiCoreVersion(context: Context): String? = runCatching {
+        context.packageManager.getPackageInfo(AICORE_PACKAGE, 0).versionName
+    }.getOrNull()
+
+    private fun thermalStatus(context: Context): Int? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            context.getSystemService(PowerManager::class.java).currentThermalStatus
+        } else {
+            null
+        }
+
+    companion object {
+        private const val LOG_TAG = "OnDeviceHarness"
+        private const val AICORE_PACKAGE = "com.google.android.aicore"
+        private const val STATUS_TIMEOUT_MILLIS = 30_000L
+
+        private val HEADER = listOf(
+            "run_id", "label", "round", "id", "type", "expected", "tags",
+            "predicted", "correct", "fail_reason", "raw_output", "finish_reason",
+            "inference_ms", "total_ms", "call_index", "warmed_up", "prefix_mode", "memo_length",
+            "model_name", "release_stage", "preference", "device", "aicore_version", "thermal_status"
+        )
+    }
+}

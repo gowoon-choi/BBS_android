@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 결과 CSV에 AICore 버전을 남기기 위한 패키지 조회 -->
+    <queries>
+        <package android:name="com.google.android.aicore" />
+    </queries>
+
+    <application>
+        <!-- AICore는 foreground 앱의 추론만 허용하므로 하네스 실행 동안 띄워 둔다. -->
+        <activity
+            android:name="com.gowoon.data.harness.HarnessActivity"
+            android:exported="false" />
+    </application>
+</manifest>
