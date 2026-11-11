@@ -35,7 +35,8 @@ sealed interface CategoryRecommendResult {
 enum class RetryPolicy {
     NEXT_TRIGGER, // 일시적인 실패: 다음 트리거(입력 멈춤, 키보드 닫힘)에서 다시 시도
     ON_TEXT_CHANGE, // 이 입력으로는 안 되는 실패: 메모가 바뀌었을 때만 다시 시도(temperature 0이라 같은 입력은 같은 결과)
-    STOP // 기능을 쓸 수 없거나 할당량 초과: 이 화면에서는 더 이상 추론하지 않음
+    STOP, // 기능을 쓸 수 없거나 할당량 초과: 이 화면에서는 더 이상 추론하지 않음
+    ON_FOREGROUND // background라 거절됨: 화면에 돌아오면 다시 시도
 }
 
 /**

@@ -165,6 +165,75 @@ class CategoryRecommendationControllerTest {
     }
 
     @Test
+    fun stop_cancelsPendingDebounceAndInfersOnStart() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onMemoChanged(type, longText)
+        advanceTimeBy(500)
+        // debounce가 background에서 끝나면 AICore가 BACKGROUND_USE_BLOCKED로 거절하므로 미룬다.
+        controller.onStop()
+        waitDebounce()
+        assertEquals(0, recorder.requests.size)
+
+        controller.onStart(type, longText)
+        runCurrent()
+        assertEquals(listOf(longText), recorder.requests)
+    }
+
+    @Test
+    fun start_withoutPendingTrigger_doesNotInfer() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onStop()
+        controller.onStart(type, longText)
+        runCurrent()
+        assertEquals(0, recorder.requests.size)
+    }
+
+    @Test
+    fun triggerWhileStopped_isDeferredToStart() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onStop()
+        // 일부 기기는 홈으로 나갈 때 키보드가 닫히며 트리거가 온다.
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(0, recorder.requests.size)
+
+        controller.onStart(type, "$longText 이어서")
+        runCurrent()
+        assertEquals(listOf("$longText 이어서"), recorder.requests)
+    }
+
+    @Test
+    fun stop_keepsInFlightInference() = runTest {
+        val recorder = Recorder().apply { gate = CompletableDeferred() }
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        // 이미 받아들여진 요청은 background로 가도 AICore가 끝까지 처리한다.
+        controller.onStop()
+        recorder.gate?.complete(Unit)
+        runCurrent()
+        assertEquals(listOf<Category>(GoodCategory.HEALING), recorder.recommended)
+    }
+
+    @Test
+    fun retryOnForeground_infersAgainOnStart() = runTest {
+        val recorder = Recorder().apply { result = null; retry = RetryPolicy.ON_FOREGROUND }
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        controller.onStop()
+
+        recorder.result = GoodCategory.HEALING
+        controller.onStart(type, longText)
+        runCurrent()
+        assertEquals(listOf(longText, longText), recorder.requests)
+        assertEquals(listOf<Category>(GoodCategory.HEALING), recorder.recommended)
+    }
+
+    @Test
     fun failure_allowsRetryOnNextTrigger() = runTest {
         val recorder = Recorder().apply { result = null }
         val controller = controller(recorder)

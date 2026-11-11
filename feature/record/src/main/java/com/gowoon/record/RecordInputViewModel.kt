@@ -89,6 +89,12 @@ class RecordInputViewModel @Inject constructor(
                 )
             }
 
+            is RecordInputEvent.OnScreenStopped -> recommendationController.onStop()
+
+            is RecordInputEvent.OnScreenStarted -> {
+                recommendationController.onStart(currentState.type, currentState.memo.text.toString())
+            }
+
             is RecordInputEvent.OnClickDownload -> {
                 FirebaseAnalyticsUtil.sendEvent(
                     trigger = FirebaseAnalyticsUtil.EventTrigger.CLICK,
@@ -295,6 +301,8 @@ sealed interface RecordInputEvent : UiEvent {
     data class ShowExitWaringBottomSheet(val show: Boolean) : RecordInputEvent
     data class OnMemoChanged(val text: String) : RecordInputEvent
     data object OnKeyboardClosed : RecordInputEvent
+    data object OnScreenStarted : RecordInputEvent
+    data object OnScreenStopped : RecordInputEvent
     data object OnClickDownload : RecordInputEvent
 }
 

@@ -5,7 +5,7 @@ import com.google.mlkit.genai.common.GenAiException.ErrorCode
 
 /** ML Kit 생성 오류를 SDK 타입 없이 다룰 수 있게 나눈 종류. 어떻게 대응할지는 쓰는 쪽이 정한다. */
 enum class PromptErrorType {
-    /** 일시적인 실패(BUSY, BACKGROUND_USE_BLOCKED, CANCELLED, UNKNOWN 등) */
+    /** 일시적인 실패(BUSY, CANCELLED, UNKNOWN 등) */
     TRANSIENT,
 
     /** 이 입력으로는 처리할 수 없는 실패(요청이 너무 크거나 작음) */
@@ -17,6 +17,9 @@ enum class PromptErrorType {
     /** 앱별 배터리 사용 할당량 초과 */
     QUOTA,
 
+    /** 앱이 background라 거절됨 */
+    BACKGROUND,
+
     /** prefix 캐시 처리 실패 */
     CACHE;
 
@@ -27,6 +30,7 @@ enum class PromptErrorType {
             ErrorCode.NOT_AVAILABLE, ErrorCode.NOT_SUPPORTED,
             ErrorCode.AICORE_INCOMPATIBLE, ErrorCode.NEEDS_SYSTEM_UPDATE -> UNAVAILABLE
             ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED -> QUOTA
+            ErrorCode.BACKGROUND_USE_BLOCKED -> BACKGROUND
             ErrorCode.CACHE_PROCESSING_ERROR -> CACHE
             else -> TRANSIENT
         }

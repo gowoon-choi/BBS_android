@@ -451,6 +451,7 @@ class CategoryRecommendRepositoryImplTest {
         assertEquals(RetryPolicy.NEXT_TRIGGER, policyOf(PromptErrorType.TRANSIENT))
         assertEquals(RetryPolicy.ON_TEXT_CHANGE, policyOf(PromptErrorType.INVALID_INPUT))
         assertEquals(RetryPolicy.STOP, policyOf(PromptErrorType.QUOTA))
+        assertEquals(RetryPolicy.ON_FOREGROUND, policyOf(PromptErrorType.BACKGROUND))
     }
 
     @Test

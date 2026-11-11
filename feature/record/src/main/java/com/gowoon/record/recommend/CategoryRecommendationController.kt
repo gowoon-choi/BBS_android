@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
  * - 추천에 성공하거나 사용자가 직접 선택하면 더 이상 추론하지 않는다.
  * - 실패하면 [RetryPolicy]를 따른다: 일시적 실패는 다음 트리거에서, 입력 문제는 메모가 바뀌었을 때만 다시 추론하고,
  *   기능을 쓸 수 없거나 할당량을 넘으면 다시 쓸 수 있게 될 때까지 추론하지 않는다.
+ * - background(onStop)에서는 새 추론을 시작하지 않고, 화면에 돌아오면(onStart) 미룬 트리거를 실행한다.
  */
 internal class CategoryRecommendationController(
     private val scope: CoroutineScope,
@@ -36,12 +37,18 @@ internal class CategoryRecommendationController(
     // 실패 정책(RetryPolicy)에 따른 재시도 제한
     private var stopped = false // STOP: 다시 쓸 수 있게 될 때(updateEnabled)까지 추론하지 않음
     private var lastFailedText: String? = null // ON_TEXT_CHANGE: 이 메모로는 다시 추론하지 않음
+
+    // background(onStop ~ onStart) 동안 미룬 트리거
+    private var foreground = true
+    private var pendingOnStart = false
+
     private var debounceJob: Job? = null
     private var inferenceJob: Job? = null
 
     fun onMemoChanged(type: ConsumptionType, text: String) {
         debounceJob?.cancel()
         if (!canInfer(text)) return
+        if (deferIfBackground()) return
         debounceJob = scope.launch {
             delay(DEBOUNCE_MILLIS)
             infer(type, text)
@@ -51,6 +58,7 @@ internal class CategoryRecommendationController(
     fun onKeyboardClosed(type: ConsumptionType, text: String) {
         debounceJob?.cancel()
         if (!canInfer(text)) return
+        if (deferIfBackground()) return
         infer(type, text)
     }
 
@@ -64,10 +72,37 @@ internal class CategoryRecommendationController(
         }
     }
 
+    /**
+     * 화면이 background로 가면 대기 중인 debounce를 멈춘다(background 요청은 AICore가 거절한다).
+     * 이미 시작된 추론은 AICore가 끝까지 처리하므로 그대로 둔다.
+     */
+    fun onStop() {
+        foreground = false
+        if (debounceJob?.isActive == true) {
+            debounceJob?.cancel()
+            pendingOnStart = true
+        }
+    }
+
+    /** background에 있는 동안 미룬 트리거가 있으면 현재 메모로 바로 추론한다. */
+    fun onStart(type: ConsumptionType, text: String) {
+        foreground = true
+        if (!pendingOnStart) return
+        pendingOnStart = false
+        onKeyboardClosed(type, text)
+    }
+
     fun onManualSelected() {
         finished = true
         debounceJob?.cancel()
         inferenceJob?.cancel()
+    }
+
+    /** background면 트리거를 화면 복귀(onStart) 때로 미룬다. */
+    private fun deferIfBackground(): Boolean {
+        if (foreground) return false
+        pendingOnStart = true
+        return true
     }
 
     private fun canInfer(text: String): Boolean =
@@ -95,6 +130,7 @@ internal class CategoryRecommendationController(
                         RetryPolicy.NEXT_TRIGGER -> Unit
                         RetryPolicy.ON_TEXT_CHANGE -> lastFailedText = text.trim()
                         RetryPolicy.STOP -> stopped = true
+                        RetryPolicy.ON_FOREGROUND -> pendingOnStart = true
                     }
                     onFailed(latency, result.reason, result.metrics)
                 }

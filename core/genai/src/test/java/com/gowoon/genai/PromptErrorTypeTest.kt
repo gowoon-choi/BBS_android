@@ -24,12 +24,15 @@ class PromptErrorTypeTest {
     fun quota() = assertType(PromptErrorType.QUOTA, ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED)
 
     @Test
+    fun background() = assertType(PromptErrorType.BACKGROUND, ErrorCode.BACKGROUND_USE_BLOCKED)
+
+    @Test
     fun cache() = assertType(PromptErrorType.CACHE, ErrorCode.CACHE_PROCESSING_ERROR)
 
     @Test
     fun transient_includesUnclassifiedCodes() = assertType(
         PromptErrorType.TRANSIENT,
-        ErrorCode.BUSY, ErrorCode.BACKGROUND_USE_BLOCKED, ErrorCode.CANCELLED, ErrorCode.UNKNOWN,
+        ErrorCode.BUSY, ErrorCode.CANCELLED, ErrorCode.UNKNOWN,
         ErrorCode.REQUEST_PROCESSING_ERROR, ErrorCode.RESPONSE_PROCESSING_ERROR, ErrorCode.RESPONSE_GENERATION_ERROR,
         // SDK에 없는 코드(AICore 문서의 601 BINDING_FAILURE 등)
         601, 12345

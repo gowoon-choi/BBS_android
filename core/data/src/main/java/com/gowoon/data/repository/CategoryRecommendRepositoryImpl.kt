@@ -300,4 +300,6 @@ private fun PromptErrorType.retryPolicy(): RetryPolicy = when (this) {
     PromptErrorType.INVALID_INPUT -> RetryPolicy.ON_TEXT_CHANGE
     // 기능을 쓸 수 없거나 할당량을 넘었으면 이 화면에서는 추론을 멈춘다.
     PromptErrorType.UNAVAILABLE, PromptErrorType.QUOTA -> RetryPolicy.STOP
+    // background에서 들어간 요청은 바로 거절되므로 화면에 돌아왔을 때 다시 시도한다.
+    PromptErrorType.BACKGROUND -> RetryPolicy.ON_FOREGROUND
 }

@@ -38,6 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gowoon.common.di.FeatureJson
 import com.gowoon.common.util.FirebaseAnalyticsUtil
@@ -132,6 +134,10 @@ internal fun RecordInputScreen(
     LaunchedEffect(imeVisible) {
         if (!imeVisible) viewModel.setEvent(RecordInputEvent.OnKeyboardClosed)
     }
+
+    // AICore는 background 앱의 새 요청을 거절하므로 화면이 안 보이는 동안 추천 트리거를 멈춘다.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.setEvent(RecordInputEvent.OnScreenStopped) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.setEvent(RecordInputEvent.OnScreenStarted) }
 
     BBSScaffold(
         background = {
