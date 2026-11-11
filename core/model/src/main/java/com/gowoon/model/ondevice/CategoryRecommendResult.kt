@@ -37,6 +37,7 @@ sealed interface CategoryRecommendResult {
  * @property warmedUp 이 요청 전에 warmUp이 성공했는지
  * @property prefixMode 이 요청에서 prefix caching을 어떻게 썼는지
  * @property finishReason 마지막 응답의 종료 사유. 예외로 끝나면 null
+ * @property rawOutput 모델 원본 출력(파싱 실패 분석용). GA로는 보내지 않는다. 예외로 끝나면 null
  */
 data class InferenceMetrics(
     val modelName: String?,
@@ -46,7 +47,8 @@ data class InferenceMetrics(
     val warmedUp: Boolean,
     val prefixMode: PrefixMode,
     val finishReason: String?,
-    val memoLength: Int
+    val memoLength: Int,
+    val rawOutput: String? = null
 )
 
 enum class PrefixMode(val value: String) {

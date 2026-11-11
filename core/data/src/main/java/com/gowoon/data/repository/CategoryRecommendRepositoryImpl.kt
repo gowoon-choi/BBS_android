@@ -154,7 +154,7 @@ class CategoryRecommendRepositoryImpl internal constructor(
             is CategoryRecommendResult.Success -> "success:${(result.category as Enum<*>).name}"
             is CategoryRecommendResult.Failure -> "fail:${result.reason}"
         }
-        Napier.d("recommend type=$type outcome=$outcome raw=${trace.rawOutput} metrics=$metrics", tag = LOG_TAG)
+        Napier.d("recommend type=$type outcome=$outcome metrics=$metrics", tag = LOG_TAG)
         return when (result) {
             is CategoryRecommendResult.Success -> result.copy(metrics = metrics)
             is CategoryRecommendResult.Failure -> result.copy(metrics = metrics)
@@ -214,7 +214,8 @@ class CategoryRecommendRepositoryImpl internal constructor(
             warmedUp = warmedUp,
             prefixMode = prefixMode,
             finishReason = finishReason,
-            memoLength = memoLength
+            memoLength = memoLength,
+            rawOutput = rawOutput
         )
     }
 

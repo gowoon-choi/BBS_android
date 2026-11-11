@@ -270,7 +270,8 @@ class CategoryRecommendRepositoryImplTest {
                 warmedUp = false,
                 prefixMode = PrefixMode.ON,
                 finishReason = PromptOutput.FINISH_STOP,
-                memoLength = "반신욕 했다".length
+                memoLength = "반신욕 했다".length,
+                rawOutput = "HEALING"
             ),
             metrics
         )
@@ -318,6 +319,7 @@ class CategoryRecommendRepositoryImplTest {
         val metrics = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
 
         assertEquals(null, metrics?.finishReason)
+        assertEquals(null, metrics?.rawOutput)
         assertEquals(PrefixMode.FALLBACK, metrics?.prefixMode)
         assertEquals(100L, metrics?.totalMillis)
     }
