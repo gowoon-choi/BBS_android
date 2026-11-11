@@ -25,6 +25,7 @@ import com.gowoon.model.record.ConsumptionType
 import com.gowoon.model.record.getTitle
 import com.gowoon.record.navigation.RecordInputNavigationRoute
 import com.gowoon.record.recommend.CategoryRecommendationController
+import com.gowoon.record.recommend.RecommendStage
 import com.gowoon.record.recommend.awaitEntryRecommendMode
 import com.gowoon.record.recommend.recommendOutcome
 import com.gowoon.record.recommend.shouldShowCategoryDialogOnEntry
@@ -58,8 +59,8 @@ class RecordInputViewModel @Inject constructor(
         recommend = { type, memo -> recommendCategoryUseCase(type, memo) },
         now = System::currentTimeMillis,
         onRecommended = ::applyRecommendation,
-        onFailed = { latency, reason, metrics ->
-            sendRecommendEvent(result = "fail", latency = latency, metrics = metrics, failReason = reason)
+        onFailed = { latency, reason, metrics, stage ->
+            sendRecommendEvent(result = "fail", latency = latency, metrics = metrics, stage = stage, failReason = reason)
         }
     )
 
@@ -178,9 +179,14 @@ class RecordInputViewModel @Inject constructor(
         }
     }
 
-    private fun applyRecommendation(category: Category, latency: Long, metrics: InferenceMetrics?) {
-        sendRecommendEvent(result = "success", latency = latency, metrics = metrics, category = category)
-        if (currentState.category != null) return
+    private fun applyRecommendation(category: Category, latency: Long, metrics: InferenceMetrics?, stage: RecommendStage) {
+        // 갱신 추천이 첫 추천과 달라졌는지. 갱신이 실제로 쓸모 있는지 보기 위한 값
+        val changed = if (stage == RecommendStage.REFINE) category != currentState.recommendedCategory else null
+        sendRecommendEvent(
+            result = "success", latency = latency, metrics = metrics, stage = stage, category = category, changed = changed
+        )
+        // 사용자가 고른 카테고리는 덮어쓰지 않는다. 추천으로 채운 값은 갱신 추천으로 바꾼다.
+        if (currentState.category != null && currentState.category != currentState.recommendedCategory) return
         setState(currentState.copy(category = category, recommendedCategory = category))
     }
 
@@ -188,7 +194,9 @@ class RecordInputViewModel @Inject constructor(
         result: String,
         latency: Long,
         metrics: InferenceMetrics?,
+        stage: RecommendStage,
         category: Category? = null,
+        changed: Boolean? = null,
         failReason: String? = null
     ) {
         // 시간 값은 GA 맞춤 측정항목(평균 등)으로 집계할 수 있도록 Long으로 보낸다.
@@ -196,6 +204,8 @@ class RecordInputViewModel @Inject constructor(
         val params = Bundle().apply {
             GA4GetRecordType().let { putString(it.first, it.second) }
             putString("result", result)
+            putString("stage", stage.value)
+            changed?.let { putString("changed", it.toString()) }
             putLong("latency_ms", latency)
             category?.let { putString("category", it.getTitle(currentState.type)) }
             failReason?.let { putString("fail_reason", it) }

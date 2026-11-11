@@ -16,13 +16,18 @@ import org.junit.Test
 
 class CategoryRecommendationControllerTest {
     private val type = ConsumptionType.GOOD
-    private val longText = "퇴근하고 반신욕 했더니 개운했다"
+    // 갱신 기준 길이(REFINE_MEMO_LENGTH) 이상이라 첫 추천으로 끝나는 메모
+    private val longText = "퇴근하고 반신욕 했더니 몸이 정말 개운했다"
+    // 최소 길이 이상, 갱신 기준 길이 미만이라 첫 추천 뒤 갱신 대상인 메모
+    private val shortText = "퇴근하고 반신욕 했다"
 
     private class Recorder {
         val requests = mutableListOf<String>()
         val recommended = mutableListOf<Category>()
         var failed = 0
         val failReasons = mutableListOf<String>()
+        val stages = mutableListOf<RecommendStage>()
+        val failStages = mutableListOf<RecommendStage>()
         var result: Category? = GoodCategory.HEALING
         var retry: RetryPolicy = RetryPolicy.NEXT_TRIGGER
         var gate: CompletableDeferred<Unit>? = null
@@ -38,10 +43,14 @@ class CategoryRecommendationControllerTest {
                     ?: CategoryRecommendResult.Failure(CategoryRecommendResult.Failure.PARSE_FAIL, retry = recorder.retry)
             },
             now = { testScheduler.currentTime },
-            onRecommended = { category, _, _ -> recorder.recommended += category },
-            onFailed = { _, reason, _ ->
+            onRecommended = { category, _, _, stage ->
+                recorder.recommended += category
+                recorder.stages += stage
+            },
+            onFailed = { _, reason, _, stage ->
                 recorder.failed++
                 recorder.failReasons += reason
+                recorder.failStages += stage
             }
         ).also { it.enabled = enabled }
 
@@ -308,5 +317,95 @@ class CategoryRecommendationControllerTest {
         controller.updateEnabled(true, type, longText)
         runCurrent()
         assertEquals(1, recorder.requests.size)
+    }
+
+    @Test
+    fun lengthPreconditions() {
+        assertTrue(longText.length >= CategoryRecommendationController.REFINE_MEMO_LENGTH)
+        assertTrue(shortText.length >= CategoryRecommendationController.MIN_MEMO_LENGTH)
+        assertTrue(shortText.length < CategoryRecommendationController.REFINE_MEMO_LENGTH)
+    }
+
+    @Test
+    fun shortFirstRecommendation_refinesOnceAtRefineLength() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, shortText)
+        runCurrent()
+
+        // 갱신 기준 길이 전에는 다시 추론하지 않는다.
+        val belowRefine = shortText.padEnd(CategoryRecommendationController.REFINE_MEMO_LENGTH - 1, '가')
+        controller.onMemoChanged(type, belowRefine)
+        waitDebounce()
+        assertEquals(listOf(shortText), recorder.requests)
+
+        recorder.result = GoodCategory.ENERGY
+        val atRefine = shortText.padEnd(CategoryRecommendationController.REFINE_MEMO_LENGTH, '가')
+        controller.onMemoChanged(type, atRefine)
+        waitDebounce()
+        assertEquals(listOf(shortText, atRefine), recorder.requests)
+        assertEquals(listOf<Category>(GoodCategory.HEALING, GoodCategory.ENERGY), recorder.recommended)
+        assertEquals(listOf(RecommendStage.FIRST, RecommendStage.REFINE), recorder.stages)
+
+        // 갱신은 한 번만 한다.
+        controller.onKeyboardClosed(type, "$atRefine 이어서 더 씀")
+        runCurrent()
+        assertEquals(2, recorder.requests.size)
+    }
+
+    @Test
+    fun longFirstRecommendation_doesNotRefine() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        controller.onKeyboardClosed(type, "$longText 이어서 더 씀")
+        runCurrent()
+        assertEquals(listOf(longText), recorder.requests)
+        assertEquals(listOf(RecommendStage.FIRST), recorder.stages)
+    }
+
+    @Test
+    fun failureBeforeFirstRecommendation_staysFirstStage() = runTest {
+        val recorder = Recorder().apply { result = null }
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, shortText)
+        runCurrent()
+        recorder.result = GoodCategory.HEALING
+        controller.onKeyboardClosed(type, shortText)
+        runCurrent()
+        assertEquals(listOf(RecommendStage.FIRST), recorder.failStages)
+        assertEquals(listOf(RecommendStage.FIRST), recorder.stages)
+    }
+
+    @Test
+    fun refineFailure_retriesOnNextTrigger() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, shortText)
+        runCurrent()
+
+        recorder.result = null
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(listOf(RecommendStage.REFINE), recorder.failStages)
+
+        recorder.result = GoodCategory.ENERGY
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(listOf(shortText, longText, longText), recorder.requests)
+        assertEquals(listOf(RecommendStage.FIRST, RecommendStage.REFINE), recorder.stages)
+    }
+
+    @Test
+    fun manualSelect_afterFirstRecommendation_blocksRefine() = runTest {
+        val recorder = Recorder()
+        val controller = controller(recorder)
+        controller.onKeyboardClosed(type, shortText)
+        runCurrent()
+        controller.onManualSelected()
+        controller.onKeyboardClosed(type, longText)
+        runCurrent()
+        assertEquals(listOf(shortText), recorder.requests)
     }
 }
