@@ -11,6 +11,7 @@ import com.gowoon.genai.PromptModelInfo
 import com.gowoon.genai.PromptOutput
 import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.ondevice.InferenceMetrics
+import com.gowoon.model.ondevice.OnDeviceAiDownloadResult
 import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.ondevice.PrefixMode
 import com.gowoon.model.record.ConsumptionType
@@ -20,7 +21,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -62,6 +66,9 @@ class CategoryRecommendRepositoryImpl internal constructor(
     @Volatile
     private var warmedUp = false
 
+    // 구독자가 잠깐 늦어도 결과를 잃지 않도록 버퍼를 둔다(다운로드는 드물게 일어난다).
+    private val downloadResults = MutableSharedFlow<OnDeviceAiDownloadResult>(extraBufferCapacity = DOWNLOAD_RESULT_BUFFER)
+
     init {
         scope.launch { refreshStatus() }
         scope.launch {
@@ -87,30 +94,59 @@ class CategoryRecommendRepositoryImpl internal constructor(
             status.value = newStatus
         }
         // 다른 경로로 이미 다운로드 중이면 완료 시점을 알기 위해 진행 상황을 구독한다.
-        if (newStatus == OnDeviceAiStatus.DOWNLOADING) startDownload()
+        if (newStatus == OnDeviceAiStatus.DOWNLOADING) startDownload(resumed = true)
     }
 
-    override fun startDownload() {
+    override fun startDownload() = startDownload(resumed = false)
+
+    override fun getDownloadResults(): Flow<OnDeviceAiDownloadResult> = downloadResults.asSharedFlow()
+
+    /** @param resumed 이미 진행 중인 다운로드를 구독하는 경우(실제 시작 시점을 모름) */
+    private fun startDownload(resumed: Boolean) {
         synchronized(lock) {
             if (downloadJob?.isActive == true) return
             status.value = OnDeviceAiStatus.DOWNLOADING
+            val startedAt = elapsedMillis()
+            fun completed() = OnDeviceAiDownloadResult.Completed(elapsedMillis() - startedAt, resumed)
+            fun failed(reason: String) = OnDeviceAiDownloadResult.Failed(reason, elapsedMillis() - startedAt, resumed)
+
             downloadJob = scope.launch {
+                var result: OnDeviceAiDownloadResult? = null
                 try {
                     generator.download().collect { update ->
                         when (update) {
-                            ModelDownloadUpdate.Completed -> status.value = fetchStatus()
-                            is ModelDownloadUpdate.Failed -> status.value = OnDeviceAiStatus.DOWNLOADABLE
+                            ModelDownloadUpdate.Completed -> {
+                                status.value = fetchStatus()
+                                result = completed()
+                            }
+
+                            is ModelDownloadUpdate.Failed -> {
+                                status.value = OnDeviceAiStatus.DOWNLOADABLE
+                                result = failed(
+                                    update.errorCode?.let(OnDeviceAiDownloadResult.Failed::downloadError)
+                                        ?: OnDeviceAiDownloadResult.Failed.UNKNOWN_ERROR
+                                )
+                            }
 
                             else -> Unit
                         }
                     }
                     // 완료/실패 신호 없이 Flow가 끝난 경우, 시스템의 실제 상태로 맞춘다.
                     if (status.value == OnDeviceAiStatus.DOWNLOADING) status.value = fetchStatus()
+                    if (result == null) {
+                        result = if (status.value == OnDeviceAiStatus.AVAILABLE) completed()
+                        else failed(OnDeviceAiDownloadResult.Failed.ENDED_WITHOUT_RESULT)
+                    }
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: PromptGenerationException) {
+                    status.value = OnDeviceAiStatus.DOWNLOADABLE
+                    result = failed(OnDeviceAiDownloadResult.Failed.downloadError(e.errorCode))
                 } catch (e: Exception) {
                     status.value = OnDeviceAiStatus.DOWNLOADABLE
+                    result = failed(OnDeviceAiDownloadResult.Failed.UNKNOWN_ERROR)
                 }
+                result?.let { downloadResults.tryEmit(it) }
             }
         }
     }
@@ -235,3 +271,4 @@ class CategoryRecommendRepositoryImpl internal constructor(
 }
 
 private const val LOG_TAG = "OnDeviceAI"
+private const val DOWNLOAD_RESULT_BUFFER = 8

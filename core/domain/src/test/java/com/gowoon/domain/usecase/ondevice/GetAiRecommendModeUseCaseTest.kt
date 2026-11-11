@@ -5,6 +5,7 @@ import com.gowoon.domain.repository.CategoryRecommendRepository
 import com.gowoon.domain.repository.ConfigRepository
 import com.gowoon.model.ondevice.AiRecommendMode
 import com.gowoon.model.ondevice.CategoryRecommendResult
+import com.gowoon.model.ondevice.OnDeviceAiDownloadResult
 import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.record.ConsumptionType
 import kotlinx.coroutines.flow.Flow
@@ -43,6 +44,7 @@ private class FakeCategoryRecommendRepository(status: OnDeviceAiStatus) : Catego
     override fun getStatus(): StateFlow<OnDeviceAiStatus> = status
     override suspend fun refreshStatus() = Unit
     override fun startDownload() = Unit
+    override fun getDownloadResults(): Flow<OnDeviceAiDownloadResult> = flowOf()
     override suspend fun warmUp() = Unit
     override suspend fun recommend(type: ConsumptionType, memo: String): CategoryRecommendResult =
         error("not used")

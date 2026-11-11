@@ -9,6 +9,7 @@ import com.gowoon.genai.PromptModelAvailability
 import com.gowoon.genai.PromptModelInfo
 import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.ondevice.InferenceMetrics
+import com.gowoon.model.ondevice.OnDeviceAiDownloadResult
 import com.gowoon.model.ondevice.PrefixMode
 import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.record.ConsumptionType
@@ -22,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -42,6 +44,7 @@ class CategoryRecommendRepositoryImplTest {
         var generateCalls = 0
         val downloadGate = CompletableDeferred<ModelDownloadUpdate>()
         var endDownloadWithoutResult = false
+        var downloadError: Exception? = null
 
         override suspend fun checkAvailability(): PromptModelAvailability {
             checkError?.let { throw it }
@@ -53,6 +56,7 @@ class CategoryRecommendRepositoryImplTest {
         override fun download(): Flow<ModelDownloadUpdate> = flow {
             downloadCalls++
             emit(ModelDownloadUpdate.Started)
+            downloadError?.let { throw it }
             if (endDownloadWithoutResult) return@flow
             val result = downloadGate.await()
             if (result == ModelDownloadUpdate.Completed) availability = PromptModelAvailability.AVAILABLE
@@ -94,6 +98,12 @@ class CategoryRecommendRepositoryImplTest {
     private fun TestScope.repository(generator: FakePromptGenerator) =
         CategoryRecommendRepositoryImpl(generator, backgroundScope, elapsedMillis = { generator.now })
             .also { runCurrent() }
+
+    private fun TestScope.collectDownloadResults(repository: CategoryRecommendRepositoryImpl) =
+        mutableListOf<OnDeviceAiDownloadResult>().also { results ->
+            backgroundScope.launch { repository.getDownloadResults().collect { results += it } }
+            runCurrent()
+        }
 
     /** 결과 자체만 비교할 때 측정값을 뺀다. */
     private fun CategoryRecommendResult.withoutMetrics(): CategoryRecommendResult = when (this) {
@@ -142,7 +152,7 @@ class CategoryRecommendRepositoryImplTest {
         val repository = repository(generator)
         repository.startDownload()
         runCurrent()
-        generator.downloadGate.complete(ModelDownloadUpdate.Failed("fail"))
+        generator.downloadGate.complete(ModelDownloadUpdate.Failed(errorCode = null, message = "fail"))
         runCurrent()
         assertEquals(OnDeviceAiStatus.DOWNLOADABLE, repository.getStatus().value)
     }
@@ -166,6 +176,119 @@ class CategoryRecommendRepositoryImplTest {
         repository.startDownload()
         runCurrent()
         assertEquals(OnDeviceAiStatus.AVAILABLE, repository.getStatus().value)
+    }
+
+    @Test
+    fun startDownload_completed_emitsCompletedWithDuration() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        val results = collectDownloadResults(repository)
+
+        generator.now = 1_000
+        repository.startDownload()
+        runCurrent()
+        generator.now = 6_000
+        generator.downloadGate.complete(ModelDownloadUpdate.Completed)
+        runCurrent()
+
+        assertEquals(listOf(OnDeviceAiDownloadResult.Completed(durationMillis = 5_000, resumed = false)), results)
+    }
+
+    @Test
+    fun startDownload_failed_emitsErrorCodeAsReason() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        val results = collectDownloadResults(repository)
+
+        repository.startDownload()
+        runCurrent()
+        generator.now = 300
+        generator.downloadGate.complete(ModelDownloadUpdate.Failed(errorCode = 606, message = "feature not found"))
+        runCurrent()
+
+        assertEquals(
+            listOf(OnDeviceAiDownloadResult.Failed(reason = "error_606", durationMillis = 300, resumed = false)),
+            results
+        )
+    }
+
+    @Test
+    fun startDownload_failedWithoutCode_emitsUnknownReason() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        val results = collectDownloadResults(repository)
+
+        repository.startDownload()
+        runCurrent()
+        generator.downloadGate.complete(ModelDownloadUpdate.Failed(errorCode = null, message = "fail"))
+        runCurrent()
+
+        assertEquals(OnDeviceAiDownloadResult.Failed.UNKNOWN_ERROR, (results.single() as OnDeviceAiDownloadResult.Failed).reason)
+    }
+
+    @Test
+    fun startDownload_exception_emitsUnknownReason() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+            .apply { downloadError = IllegalStateException("io") }
+        val repository = repository(generator)
+        val results = collectDownloadResults(repository)
+
+        repository.startDownload()
+        runCurrent()
+
+        assertEquals(OnDeviceAiDownloadResult.Failed.UNKNOWN_ERROR, (results.single() as OnDeviceAiDownloadResult.Failed).reason)
+        assertEquals(OnDeviceAiStatus.DOWNLOADABLE, repository.getStatus().value)
+    }
+
+    @Test
+    fun startDownload_generationException_emitsErrorCodeAsReason() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+            .apply { downloadError = PromptGenerationException(errorCode = 601, cause = RuntimeException("binding")) }
+        val repository = repository(generator)
+        val results = collectDownloadResults(repository)
+
+        repository.startDownload()
+        runCurrent()
+
+        assertEquals("error_601", (results.single() as OnDeviceAiDownloadResult.Failed).reason)
+    }
+
+    @Test
+    fun refreshStatus_downloading_emitsResumedResult() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        val results = collectDownloadResults(repository)
+
+        // 앱 시작 시 이미 다른 경로로 다운로드 중이었던 경우
+        generator.availability = PromptModelAvailability.DOWNLOADING
+        repository.refreshStatus()
+        runCurrent()
+        generator.downloadGate.complete(ModelDownloadUpdate.Completed)
+        runCurrent()
+
+        assertEquals(true, results.single().resumed)
+    }
+
+    @Test
+    fun startDownload_flowEndsWithoutResult_emitsBySystemStatus() = runTest {
+        val generator = FakePromptGenerator(PromptModelAvailability.DOWNLOADABLE)
+        val repository = repository(generator)
+        val results = collectDownloadResults(repository)
+        generator.endDownloadWithoutResult = true
+
+        repository.startDownload()
+        runCurrent()
+        generator.availability = PromptModelAvailability.AVAILABLE
+        repository.startDownload()
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                OnDeviceAiDownloadResult.Failed(OnDeviceAiDownloadResult.Failed.ENDED_WITHOUT_RESULT, 0, false),
+                OnDeviceAiDownloadResult.Completed(0, false)
+            ),
+            results
+        )
     }
 
     @Test

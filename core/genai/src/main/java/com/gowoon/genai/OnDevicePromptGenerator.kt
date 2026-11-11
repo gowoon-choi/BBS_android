@@ -15,11 +15,13 @@ import com.google.mlkit.genai.prompt.generationConfig
 import com.google.mlkit.genai.prompt.modelConfig
 import io.github.aakira.napier.Napier
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
 /** ML Kit SDK 타입을 노출하지 않는 on-device 프롬프트 생성기 */
 interface PromptGenerator {
     suspend fun checkAvailability(): PromptModelAvailability
+    /** 예외로 끝나면 [PromptGenerationException]으로 던진다. */
     fun download(): Flow<ModelDownloadUpdate>
     suspend fun warmUp()
     /** 실제 추론에 쓰이는 모델 정보. 모델이 AVAILABLE일 때만 의미 있는 값을 준다. */
@@ -82,9 +84,13 @@ class OnDevicePromptGenerator(
             is DownloadStatus.DownloadProgress -> ModelDownloadUpdate.Progress(status.totalBytesDownloaded)
             DownloadStatus.DownloadCompleted -> ModelDownloadUpdate.Completed
             is DownloadStatus.DownloadFailed -> ModelDownloadUpdate.Failed(
-                status.e.message ?: "Model download failed."
+                errorCode = status.e.errorCode,
+                message = status.e.message ?: "Model download failed."
             )
         }
+    }.catch { e ->
+        // 실패 신호 대신 예외로 끝나는 경우에도 error code를 잃지 않는다.
+        throw if (e is GenAiException) PromptGenerationException(errorCode = e.errorCode, cause = e) else e
     }
 
     override suspend fun warmUp() {
@@ -144,7 +150,8 @@ sealed interface ModelDownloadUpdate {
     data object Started : ModelDownloadUpdate
     data class Progress(val downloadedBytes: Long) : ModelDownloadUpdate
     data object Completed : ModelDownloadUpdate
-    data class Failed(val message: String) : ModelDownloadUpdate
+    /** [errorCode]는 ML Kit GenAiException의 error code(없으면 null) */
+    data class Failed(val errorCode: Int?, val message: String) : ModelDownloadUpdate
 }
 
 /** @property finishReason [FINISH_STOP], [FINISH_MAX_TOKENS] 또는 그 외 사유 문자열 */
