@@ -41,6 +41,10 @@ import java.util.Locale
  * - stage: stable | preview (기본 stable)
  * - preference: full | fast (기본 full)
  * - label: 결과 파일명에 붙일 실험 이름 (기본 run)
+ * - truncate: 메모를 앞에서부터 N%까지만 잘라 추론할 비율 목록 (예: 30,50,70,90,100, 기본 100)
+ *   부분 입력 결과와 전체 입력 결과 비교(2-4)용. 앱의 최소 글자 수와 상관없이 잘린 그대로 추론한다.
+ *
+ * 테스트셋 expected가 `*`이면 정답이 없는 입력으로 보고, 유효한 카테고리가 나오면 정답으로 센다(2-2 엣지케이스).
  *
  * 결과: <files>/ondevice/results/<시각>_<label>.csv
  * <files> = 테스트 APK 내부 저장소(/data/data/com.gowoon.data.test/files).
@@ -59,6 +63,7 @@ class CategoryRecommendHarness {
         val stage = PromptReleaseStage.valueOf((args.getString("stage") ?: "stable").uppercase())
         val preference = PromptPreference.valueOf((args.getString("preference") ?: "full").uppercase())
         val label = args.getString("label") ?: "run"
+        val truncates = (args.getString("truncate") ?: "100").split(',').map { it.trim().toInt() }
 
         val baseDir = File(context.filesDir, "ondevice")
         val testset = HarnessCsv.readTestset(File(baseDir, "testsets/$testsetName"))
@@ -89,12 +94,14 @@ class CategoryRecommendHarness {
                         var correct = 0
                         var total = 0
                         repeat(repeatCount) { round ->
-                            testset.forEach { case ->
-                                val result = repository.recommend(case.type, case.memo)
+                            testset.forEach { case -> truncates.forEach { percent ->
+                                val input = case.memo.truncatedTo(percent)
+                                val result = repository.recommend(case.type, input)
                                 val metrics = result.metrics
                                 val predicted = (result as? CategoryRecommendResult.Success)
                                     ?.let { (it.category as Enum<*>).name }
-                                val isCorrect = predicted != null && predicted in case.expected
+                                val isCorrect = predicted != null &&
+                                    (ANY_CATEGORY in case.expected || predicted in case.expected)
                                 total++
                                 if (isCorrect) correct++
                                 writer.appendLine(
@@ -106,12 +113,13 @@ class CategoryRecommendHarness {
                                             (result as? CategoryRecommendResult.Failure)?.reason,
                                             metrics?.rawOutput, metrics?.finishReason,
                                             metrics?.inferenceMillis, metrics?.totalMillis, metrics?.callIndex,
-                                            metrics?.warmedUp, metrics?.prefixMode?.value, case.memo.length
+                                            metrics?.warmedUp, metrics?.prefixMode?.value, case.memo.length,
+                                            percent, input.length
                                         ) + env + thermalStatus(context)
                                     )
                                 )
                                 writer.flush()
-                            }
+                            } }
                         }
                         Log.i(LOG_TAG, "done label=$label model=${modelInfo.baseModelName} accuracy=$correct/$total output=${output.absolutePath}")
                     }
@@ -121,6 +129,10 @@ class CategoryRecommendHarness {
             }
         }
     }
+
+    /** 앞에서부터 [percent]%까지 자른다(올림). 100이면 원문 그대로 */
+    private fun String.truncatedTo(percent: Int): String =
+        if (percent >= 100) this else take((length * percent + 99) / 100)
 
     private fun aiCoreVersion(context: Context): String? = runCatching {
         context.packageManager.getPackageInfo(AICORE_PACKAGE, 0).versionName
@@ -137,11 +149,13 @@ class CategoryRecommendHarness {
         private const val LOG_TAG = "OnDeviceHarness"
         private const val AICORE_PACKAGE = "com.google.android.aicore"
         private const val STATUS_TIMEOUT_MILLIS = 30_000L
+        private const val ANY_CATEGORY = "*"
 
         private val HEADER = listOf(
             "run_id", "label", "round", "id", "type", "expected", "tags",
             "predicted", "correct", "fail_reason", "raw_output", "finish_reason",
             "inference_ms", "total_ms", "call_index", "warmed_up", "prefix_mode", "memo_length",
+            "truncate_percent", "input_length",
             "model_name", "release_stage", "preference", "device", "aicore_version", "thermal_status"
         )
     }
