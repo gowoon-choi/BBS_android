@@ -23,4 +23,6 @@ dependencies {
     // 온디바이스 추론 평가 하네스(src/androidTest)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    // 1-2 실험: SDK를 직접 호출해 취소·동시 요청·background 동작 관찰
+    androidTestImplementation(libs.mlkit.genai.prompt)
 }
