@@ -1,5 +1,6 @@
 package com.gowoon.data.harness
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -41,6 +42,11 @@ import java.util.Locale
  * - warm (3-1): warm 상태에서 testset_v0 메모마다 prefix ON/OFF를 번갈아 추론해 지연 분포를 본다.
  * - memory (3-2): 시점별 앱·AICore 메모리. AICore를 force-stop한 상태에서 시작한다.
  * - thermal (3-3): 연속 추론 중 지연·thermal·배터리 온도·AICore CPU 시간 변화.
+ * - unload (3-2 추가): close 없이 앱 상태가 바뀔 때 AICore가 모델을 내리는가.
+ *   scenario = background: 홈으로 나가 10분 동안 메모리를 재고, 돌아와 첫 추론 지연(모델 재로드 여부)을 본다.
+ *   scenario = foreground_idle: background 대조군. 화면을 띄운 채 12분 동안 메모리를 재고 다시 추론한다.
+ *   scenario = process_death: 추론 후 close 없이 끝낸다. instrumentation 종료로 앱 프로세스가 죽은 뒤의
+ *   AICore 메모리는 기기 쪽 스크립트(docs/ondevice/scripts/unload_process_death.sh)가 잰다.
  *
  * 결과: <files>/ondevice/results/<시각>_perf_<mode>.csv (mode,scenario,aicore,step,millis,outcome,detail)
  */
@@ -74,6 +80,7 @@ class PerformanceExperiment {
                         "warm" -> warmDistribution()
                         "memory" -> memory()
                         "thermal" -> thermal()
+                        "unload" -> unload()
                         else -> error("unknown mode $mode")
                     }
                 }
@@ -189,7 +196,7 @@ class PerformanceExperiment {
         val aiCore = aiCoreMemory()
         record(
             step, 0, "mem",
-            "app_pss_kb=${app.totalPss} app_native_kb=${app.nativePss} " +
+            "app_pss_kb=${app.totalPss} app_native_kb=${app.nativePss} importance=${importance()} " +
                 "aicore_pid=${aiCorePid() ?: "none"} $aiCore"
         )
     }
@@ -204,6 +211,62 @@ class PerformanceExperiment {
             "aicore_native_kb=${pick(Regex("Native Heap:\\s+(\\d+)"))} " +
             "aicore_swap_kb=${pick(Regex("TOTAL SWAP PSS:\\s+(\\d+)"))}"
     }
+    // endregion
+
+    // region 3-2 추가: background · 프로세스 종료
+    private suspend fun unload() {
+        stopAiCore()
+        val model = Generation.getClient()
+        warmUp(model)
+        infer(model, "first", prefix = true)
+        repeat(3) { infer(model, "repeat_$it", prefix = true) }
+        snapshot("foreground_loaded")
+        when (scenario) {
+            "background" -> {
+                shell("input keyevent KEYCODE_HOME")
+                delay(2_000)
+                snapshot("background_0s")
+                repeat(BACKGROUND_SAMPLES) {
+                    delay(SAMPLE_INTERVAL_MILLIS)
+                    snapshot("background_${(it + 1) * SAMPLE_INTERVAL_MILLIS / 1000}s")
+                }
+                bringToFront()
+                snapshot("returned")
+                // 모델이 내려갔다면 첫 호출(약 850ms), 남아 있다면 warm(약 230ms) 수준이 나온다.
+                infer(model, "after_return", prefix = true)
+                infer(model, "after_return_2", prefix = true)
+                snapshot("after_return_inference")
+                model.close()
+            }
+            "foreground_idle" -> {
+                repeat(FOREGROUND_IDLE_SAMPLES) {
+                    delay(SAMPLE_INTERVAL_MILLIS)
+                    snapshot("foreground_idle_${(it + 1) * SAMPLE_INTERVAL_MILLIS / 1000}s")
+                }
+                infer(model, "after_idle", prefix = true)
+                infer(model, "after_idle_2", prefix = true)
+                snapshot("after_idle_inference")
+                model.close()
+            }
+            // close 하지 않고 끝낸다. 이후 측정은 기기 쪽 스크립트가 한다.
+            "process_death" -> record("exit_without_close", 0, "ok", "app_pid=${Process.myPid()}")
+            else -> error("unknown scenario $scenario")
+        }
+    }
+
+    private suspend fun bringToFront() {
+        context.startActivity(
+            Intent(context, HarnessActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        )
+        repeat(10) {
+            delay(500)
+            if (importance() == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return
+        }
+    }
+
+    private fun importance(): Int =
+        ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance
     // endregion
 
     // region 3-3
@@ -331,6 +394,8 @@ class PerformanceExperiment {
         private const val WAIT_AFTER_WARMUP_MILLIS = 5_000L
         private const val SAMPLE_INTERVAL_MILLIS = 30_000L
         private const val IDLE_SAMPLES = 10 // 5분
+        private const val BACKGROUND_SAMPLES = 20 // 10분
+        private const val FOREGROUND_IDLE_SAMPLES = 24 // 12분
         private const val COOLDOWN_SAMPLES = 6 // 3분
         private const val THERMAL_CALLS = 100
 
