@@ -35,11 +35,17 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * @param prefixCacheEnabled prefix caching 사용 여부(기본 끔). 현재 prompt 길이(약 300 token)에서는
+ * prefix caching이 전체 prompt보다 정확도가 같거나 낮고 지연도 약 40ms 길어서 끈다(2-3·3-1 실험).
+ * prompt가 길어지면 다시 측정해 켤 수 있도록 경로는 남겨 둔다.
+ */
 @Singleton
 class CategoryRecommendRepositoryImpl internal constructor(
     private val generator: PromptGenerator,
     private val scope: CoroutineScope,
-    private val elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000 }
+    private val elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+    prefixCacheEnabled: Boolean = false
 ) : CategoryRecommendRepository {
 
     @Inject
@@ -56,7 +62,7 @@ class CategoryRecommendRepositoryImpl internal constructor(
     private var downloadJob: Job? = null
 
     @Volatile
-    private var usePrefixCache = true
+    private var usePrefixCache = prefixCacheEnabled
 
     /** 추론 로그에 붙일 모델 정보. 처음 AVAILABLE이 되면 한 번 조회한다. */
     @Volatile
@@ -218,7 +224,7 @@ class CategoryRecommendRepositoryImpl internal constructor(
     }
 
     /**
-     * prefix caching은 실험 기능이라 일부 기기에서만 동작한다.
+     * prefix caching은 켠 경우([prefixCacheEnabled])에만 쓴다. 실험 기능이라 일부 기기에서만 동작한다.
      * 지원 여부는 modelInfo(cachingAvailable)로 먼저 정하고, prefix 캐시 처리 오류([PromptErrorType.CACHE])가 나면
      * 그때만 전체 prompt로 다시 시도하고 이후 prefix를 쓰지 않는다.
      * 다른 오류(BUSY 등 일시적인 실패 포함)는 prefix 문제가 아니므로 그대로 실패로 돌려준다.

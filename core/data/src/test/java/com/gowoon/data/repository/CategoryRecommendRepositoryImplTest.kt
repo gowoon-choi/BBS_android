@@ -104,8 +104,9 @@ class CategoryRecommendRepositoryImplTest {
         }
     }
 
-    private fun TestScope.repository(generator: FakePromptGenerator) =
-        CategoryRecommendRepositoryImpl(generator, backgroundScope, elapsedMillis = { generator.now })
+    /** prefix caching 경로를 검증하는 테스트는 [prefixCache]를 켠다. 운영 기본값은 끔. */
+    private fun TestScope.repository(generator: FakePromptGenerator, prefixCache: Boolean = false) =
+        CategoryRecommendRepositoryImpl(generator, backgroundScope, elapsedMillis = { generator.now }, prefixCacheEnabled = prefixCache)
             .also { runCurrent() }
 
     private fun TestScope.collectDownloadResults(repository: CategoryRecommendRepositoryImpl) =
@@ -382,9 +383,21 @@ class CategoryRecommendRepositoryImplTest {
     }
 
     @Test
+    fun recommend_byDefault_sendsFullPromptWithoutPrefix() = runTest {
+        // 2-3·3-1: 이 prompt 길이(약 300 token)에서는 prefix caching이 정확도·지연 모두 손해라 기본으로 끈다.
+        val generator = FakePromptGenerator(output = "HEALING")
+        val repository = CategoryRecommendRepositoryImpl(generator, backgroundScope).also { runCurrent() }
+
+        val metrics = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
+
+        assertEquals(PrefixMode.OFF, metrics?.prefixMode)
+        assertEquals(listOf(null to CategoryRecommendPrompt.build(ConsumptionType.GOOD, "반신욕 했다").fullText), generator.requests)
+    }
+
+    @Test
     fun recommend_sendsFixedPromptAsPrefixAndMemoAsPrompt() = runTest {
         val generator = FakePromptGenerator(output = "HEALING")
-        val repository = repository(generator)
+        val repository = repository(generator, prefixCache = true)
         repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
         val (prefix, prompt) = generator.requests.single()
         assertEquals(CategoryRecommendPrompt.build(ConsumptionType.GOOD, "반신욕 했다").prefix, prefix)
@@ -395,7 +408,7 @@ class CategoryRecommendRepositoryImplTest {
     fun recommend_prefixCacheError_retriesWithFullPromptAndStopsUsingPrefix() = runTest {
         val generator = FakePromptGenerator(output = "HEALING")
         generator.prefixError = cacheError()
-        val repository = repository(generator)
+        val repository = repository(generator, prefixCache = true)
 
         assertEquals(
             CategoryRecommendResult.Success(GoodCategory.HEALING),
@@ -413,7 +426,7 @@ class CategoryRecommendRepositoryImplTest {
     fun recommend_prefixNonCacheError_doesNotFallbackAndKeepsPrefix() = runTest {
         val generator = FakePromptGenerator(output = "HEALING")
         generator.prefixError = PromptGenerationException(errorCode = 9, type = PromptErrorType.TRANSIENT, cause = RuntimeException("busy"))
-        val repository = repository(generator)
+        val repository = repository(generator, prefixCache = true)
 
         val first = repository.recommend(ConsumptionType.GOOD, "반신욕 했다")
         assertEquals("error_9", (first as CategoryRecommendResult.Failure).reason)
@@ -431,7 +444,7 @@ class CategoryRecommendRepositoryImplTest {
     @Test
     fun recommend_cachingUnavailable_usesFullPromptFromStart() = runTest {
         val generator = FakePromptGenerator(output = "HEALING").apply { cachingAvailable = false }
-        val repository = repository(generator)
+        val repository = repository(generator, prefixCache = true)
 
         val metrics = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
 
@@ -509,7 +522,7 @@ class CategoryRecommendRepositoryImplTest {
                 totalMillis = 120,
                 callIndex = 1,
                 warmedUp = false,
-                prefixMode = PrefixMode.ON,
+                prefixMode = PrefixMode.OFF,
                 finishReason = PromptOutput.FINISH_STOP,
                 memoLength = "반신욕 했다".length,
                 rawOutput = "HEALING"
@@ -537,7 +550,7 @@ class CategoryRecommendRepositoryImplTest {
             generateMillis = 100
             prefixError = cacheError()
         }
-        val repository = repository(generator)
+        val repository = repository(generator, prefixCache = true)
 
         val first = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
         assertEquals(PrefixMode.FALLBACK, first?.prefixMode)
@@ -554,7 +567,7 @@ class CategoryRecommendRepositoryImplTest {
             generateMillis = 50
             generateError = PromptGenerationException(errorCode = 9, type = PromptErrorType.TRANSIENT, cause = RuntimeException("busy"))
         }
-        val repository = repository(generator)
+        val repository = repository(generator, prefixCache = true)
 
         val metrics = repository.recommend(ConsumptionType.GOOD, "반신욕 했다").metrics
 
