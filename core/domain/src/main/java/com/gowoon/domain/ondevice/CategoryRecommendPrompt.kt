@@ -56,11 +56,37 @@ object CategoryRecommendPrompt {
         return RecommendPrompt(prefix = prefix, memo = memo)
     }
 
+    /**
+     * 출력에서 코드를 찾는다. 정확히 일치하지 않으면 한 글자 오타(삽입·삭제·교체·인접 자리바꿈)까지 보정한다.
+     * 모델이 대문자 코드를 subword로 나눠 생성하다 IMSPULSE·IMPULE처럼 없는 조합을 내는 경우가 있어서다(2-3 실험).
+     * 같은 type 코드끼리는 편집거리가 3 이상이라 한 글자 보정이 다른 카테고리로 잘못 가지 않는다.
+     */
     fun parse(type: ConsumptionType, raw: String): Category? {
         val normalized = raw.trim().filter { it in 'A'..'Z' || it in 'a'..'z' || it == '_' }.uppercase()
         if (normalized.isEmpty()) return null
-        return type.activeCategories().firstOrNull { (it as Enum<*>).name == normalized }
+        val categories = type.activeCategories().associateBy { (it as Enum<*>).name }
+        val code = if (normalized in categories) normalized else closestCode(normalized, categories.keys.toList())
+        return code?.let(categories::get)
     }
+
+    /** [raw]와 편집거리 [MAX_TYPO_DISTANCE] 이내인 코드가 하나뿐이면 그 코드, 없거나 여러 개면 null */
+    internal fun closestCode(raw: String, codes: List<String>): String? =
+        codes.filter { editDistance(raw, it) <= MAX_TYPO_DISTANCE }.singleOrNull()
+
+    /** 삽입·삭제·교체·인접 자리바꿈을 1로 세는 편집거리(optimal string alignment) */
+    private fun editDistance(a: String, b: String): Int {
+        val d = Array(a.length + 1) { i -> IntArray(b.length + 1) { j -> if (i == 0) j else if (j == 0) i else 0 } }
+        for (i in 1..a.length) for (j in 1..b.length) {
+            val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+            d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                d[i][j] = minOf(d[i][j], d[i - 2][j - 2] + 1)
+            }
+        }
+        return d[a.length][b.length]
+    }
+
+    private const val MAX_TYPO_DISTANCE = 1
 }
 
 data class RecommendPrompt(val prefix: String, val memo: String) {

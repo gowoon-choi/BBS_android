@@ -36,6 +36,36 @@ class CategoryRecommendPromptTest {
     }
 
     @Test
+    fun parse_correctsOneEditTypo() {
+        // 실험에서 관찰된 오타(IMSPULSE 삽입, IMPULE 삭제) + 교체·인접 자리바꿈
+        listOf("IMSPULSE", "IMPULE", "IMPULZE", "IMPLUSE", "imspulse.").forEach {
+            assertEquals(it, BadCategory.IMPULSE, CategoryRecommendPrompt.parse(ConsumptionType.BAD, it))
+        }
+        assertEquals(GoodCategory.HAPPINESS, CategoryRecommendPrompt.parse(ConsumptionType.GOOD, "HAPINESS"))
+    }
+
+    @Test
+    fun parse_rejectsTwoOrMoreEdits() {
+        listOf("IMSPULE", "IMPLUZE", "IMP").forEach {
+            assertNull(it, CategoryRecommendPrompt.parse(ConsumptionType.BAD, it))
+        }
+    }
+
+    @Test
+    fun parse_doesNotCorrectIntoOtherTypeOrDeleted() {
+        // GOOD 코드 한 글자 오타는 BAD로 보정되지 않는다. 삭제된 NONE으로도 보정되지 않는다.
+        assertNull(CategoryRecommendPrompt.parse(ConsumptionType.BAD, "FLEXX"))
+        assertNull(CategoryRecommendPrompt.parse(ConsumptionType.GOOD, "NONEE"))
+    }
+
+    @Test
+    fun closestCode_requiresUniqueMatchWithinOneEdit() {
+        assertEquals("ABCD", CategoryRecommendPrompt.closestCode("ABXD", listOf("ABCD", "WXYZ")))
+        assertNull(CategoryRecommendPrompt.closestCode("ABXD", listOf("ABCD", "ABED")))
+        assertNull(CategoryRecommendPrompt.closestCode("ABXXD", listOf("ABCD")))
+    }
+
+    @Test
     fun build_containsAllActiveCategoriesAndMemo() {
         val good = CategoryRecommendPrompt.build(ConsumptionType.GOOD, "반신욕").fullText
         GoodCategory.entries.filterNot { it.deleted }.forEach { assertTrue(good.contains(it.name)) }
