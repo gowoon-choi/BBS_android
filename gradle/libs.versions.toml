@@ -35,7 +35,7 @@ firebaseCloudMessaging = "24.1.1"
 admob = "24.7.0"
 
 # ksp
-ksp = "2.3.0"
+ksp = "2.3.6"
 
 # hilt
 hilt = "2.58"
@@ -55,6 +55,7 @@ physicsLayout = "0.4.1"
 lottie = "6.5.0"
 coil = "3.2.0"
 mlKitGenAiPrompt = "1.0.0-beta4"
+mlKitGenAiSchemaCompiler = "1.0.0-alpha1"
 
 [libraries]
 # androidX
@@ -134,6 +135,7 @@ coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref 
 coil-network = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 coil-gif = { group = "io.coil-kt.coil3", name = "coil-gif", version.ref = "coil" }
 mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlKitGenAiPrompt" }
+mlkit-genai-schema-compiler = { group = "com.google.mlkit", name = "genai-schema-compiler", version.ref = "mlKitGenAiSchemaCompiler" }
 
 # gradle plugin
 android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }

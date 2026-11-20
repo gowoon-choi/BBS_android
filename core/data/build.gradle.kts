@@ -25,4 +25,6 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     // 1-2 실험: SDK를 직접 호출해 취소·동시 요청·background 동작 관찰
     androidTestImplementation(libs.mlkit.genai.prompt)
+    // 2-3 실험: structured output(@Generable) 스키마 생성
+    kspAndroidTest(libs.mlkit.genai.schema.compiler)
 }
