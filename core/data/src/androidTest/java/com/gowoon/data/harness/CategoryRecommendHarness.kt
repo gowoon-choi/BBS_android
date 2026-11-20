@@ -14,6 +14,7 @@ import com.gowoon.genai.PromptReleaseStage
 import com.gowoon.model.ondevice.CategoryRecommendResult
 import com.gowoon.model.ondevice.OnDeviceAiStatus
 import com.gowoon.model.record.ConsumptionType
+import com.gowoon.model.record.activeCategories
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +49,8 @@ import java.util.Locale
  *   repository는 prefix를 쓴 것으로 기록하므로 CSV prefix_mode 대신 prefix_arg 열로 구분한다.
  * - prompt: current | korean | guide_v2 (기본 current). 2-3 프롬프트 비교용 변형([PromptVariants]).
  *   korean은 한글 이름 출력을 코드로 바꿔 기록하므로 raw_output이 코드로 남는다(이름이 정확히 일치하지 않으면 원문).
+ *   structured는 current 프롬프트 + @Generable enum 제약 출력([StructuredPromptGenerator]). 기기가 지원하지 않으면 실패로 끝난다.
+ * - schema_in_prompt: true | false (기본 true, structured에서만). SDK가 스키마 설명을 prompt에 붙일지.
  *
  * 테스트셋 expected가 `*`이면 정답이 없는 입력으로 보고, 유효한 카테고리가 나오면 정답으로 센다(2-2 엣지케이스).
  *
@@ -71,6 +74,8 @@ class CategoryRecommendHarness {
         val truncates = (args.getString("truncate") ?: "100").split(',').map { it.trim().toInt() }
         val prefixArg = args.getString("prefix") ?: "on"
         val promptArg = args.getString("prompt") ?: PromptVariant.CURRENT.value
+        val structured = promptArg == STRUCTURED
+        val schemaInPrompt = args.getString("schema_in_prompt")?.toBoolean() ?: true
 
         val baseDir = File(context.filesDir, "ondevice")
         val testset = HarnessCsv.readTestset(File(baseDir, "testsets/$testsetName"))
@@ -83,11 +88,13 @@ class CategoryRecommendHarness {
             try {
                 runBlocking {
                     val generator = OnDevicePromptGenerator(stage, preference)
+                    val prefixOn = prefixArg != "off"
                     val repository = CategoryRecommendRepositoryImpl(
-                        if (prefixArg == "off" || promptArg != PromptVariant.CURRENT.value) {
-                            PromptVariantGenerator(generator, PromptVariant.of(promptArg), prefixOn = prefixArg != "off")
-                        } else {
-                            generator
+                        when {
+                            structured -> StructuredPromptGenerator(generator, stage, preference, prefixOn, schemaInPrompt)
+                            !prefixOn || promptArg != PromptVariant.CURRENT.value ->
+                                PromptVariantGenerator(generator, PromptVariant.of(promptArg), prefixOn)
+                            else -> generator
                         },
                         scope
                     )
@@ -97,13 +104,24 @@ class CategoryRecommendHarness {
                     assertEquals("모델을 쓸 수 없는 상태", OnDeviceAiStatus.AVAILABLE, status)
 
                     val modelInfo = generator.modelInfo()
+                    if (structured) {
+                        assertEquals("structured output 미지원 기기", true, modelInfo.structuredOutputAvailable)
+                        ConsumptionType.entries.forEach { type ->
+                            assertEquals(
+                                "@Generable enumValues와 activeCategories 불일치",
+                                type.activeCategories().map { (it as Enum<*>).name },
+                                STRUCTURED_CODES.getValue(type)
+                            )
+                        }
+                    }
                     val env = listOf(
                         modelInfo.baseModelName, modelInfo.releaseStage, modelInfo.preference,
                         Build.MODEL, aiCoreVersion(context)
                     )
                     // 실제로 보낸 변형 prefix를 확인할 수 있게 남긴다.
+                    val logVariant = if (structured) PromptVariant.CURRENT else PromptVariant.of(promptArg)
                     ConsumptionType.entries.forEach { type ->
-                        Log.i(LOG_TAG, "prompt=$promptArg type=$type prefix=\n${PromptVariants.prefix(PromptVariant.of(promptArg), type)}")
+                        Log.i(LOG_TAG, "prompt=$promptArg type=$type prefix=\n${PromptVariants.prefix(logVariant, type)}")
                     }
                     if (warmUp) repository.warmUp()
 
@@ -133,7 +151,8 @@ class CategoryRecommendHarness {
                                             metrics?.inferenceMillis, metrics?.totalMillis, metrics?.callIndex,
                                             metrics?.warmedUp, metrics?.prefixMode?.value, case.memo.length,
                                             percent, input.length, prefixArg
-                                        ) + env + thermalStatus(context) + promptArg
+                                        ) + env + thermalStatus(context) + promptArg +
+                                        (if (structured) schemaInPrompt else null)
                                     )
                                 )
                                 writer.flush()
@@ -168,6 +187,7 @@ class CategoryRecommendHarness {
         private const val AICORE_PACKAGE = "com.google.android.aicore"
         private const val STATUS_TIMEOUT_MILLIS = 30_000L
         private const val ANY_CATEGORY = "*"
+        private const val STRUCTURED = "structured"
 
         private val HEADER = listOf(
             "run_id", "label", "round", "id", "type", "expected", "tags",
@@ -175,7 +195,7 @@ class CategoryRecommendHarness {
             "inference_ms", "total_ms", "call_index", "warmed_up", "prefix_mode", "memo_length",
             "truncate_percent", "input_length", "prefix_arg",
             "model_name", "release_stage", "preference", "device", "aicore_version", "thermal_status",
-            "prompt_arg"
+            "prompt_arg", "schema_in_prompt"
         )
     }
 }
