@@ -45,7 +45,7 @@ import java.util.Locale
  * - label: 결과 파일명에 붙일 실험 이름 (기본 run)
  * - truncate: 메모를 앞에서부터 N%까지만 잘라 추론할 비율 목록 (예: 30,50,70,90,100, 기본 100)
  *   부분 입력 결과와 전체 입력 결과 비교(2-4)용. 앱의 최소 글자 수와 상관없이 잘린 그대로 추론한다.
- * - prefix: on | off (기본 on). on이면 repository의 prefix caching을 켜고(운영 기본은 끔), off면 전체 prompt로 추론한다.
+ * - prefix: on | off (기본 on). 운영 앱과 같은 조건은 `-e prefix off`(4-1 회귀 루틴 기준). on이면 repository의 prefix caching을 켜고(운영 기본은 끔), off면 전체 prompt로 추론한다.
  *   변형 프롬프트는 generator가 prefix를 다시 나누므로 CSV prefix_mode 대신 prefix_arg 열로 구분한다.
  * - prompt: current | korean | guide_v2 (기본 current). 2-3 프롬프트 비교용 변형([PromptVariants]).
  *   korean은 한글 이름 출력을 코드로 바꿔 기록하므로 raw_output이 코드로 남는다(이름이 정확히 일치하지 않으면 원문).
@@ -92,7 +92,8 @@ class CategoryRecommendHarness {
                     val repository = CategoryRecommendRepositoryImpl(
                         when {
                             structured -> StructuredPromptGenerator(generator, stage, preference, prefixOn, schemaInPrompt)
-                            !prefixOn || promptArg != PromptVariant.CURRENT.value ->
+                            // current는 운영과 같은 경로: repository가 prefixCacheEnabled에 따라 prefix를 나눠 보낸다.
+                            promptArg != PromptVariant.CURRENT.value ->
                                 PromptVariantGenerator(generator, PromptVariant.of(promptArg), prefixOn)
                             else -> generator
                         },
