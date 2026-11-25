@@ -27,4 +27,6 @@ dependencies {
     androidTestImplementation(libs.mlkit.genai.prompt)
     // 2-3 실험: structured output(@Generable) 스키마 생성
     kspAndroidTest(libs.mlkit.genai.schema.compiler)
+    // 3-4 B 트랙: 앱에 직접 넣는 모델(Gemma3-1B-IT .task, LiteRT-LM)로 양자화 비교. 운영 앱에는 포함되지 않는다.
+    androidTestImplementation(libs.litertlm.android)
 }

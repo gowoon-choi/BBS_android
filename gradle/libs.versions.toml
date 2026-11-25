@@ -56,6 +56,7 @@ lottie = "6.5.0"
 coil = "3.2.0"
 mlKitGenAiPrompt = "1.0.0-beta4"
 mlKitGenAiSchemaCompiler = "1.0.0-alpha1"
+litertlm = "0.20.0"
 
 [libraries]
 # androidX
@@ -136,6 +137,7 @@ coil-network = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", versi
 coil-gif = { group = "io.coil-kt.coil3", name = "coil-gif", version.ref = "coil" }
 mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlKitGenAiPrompt" }
 mlkit-genai-schema-compiler = { group = "com.google.mlkit", name = "genai-schema-compiler", version.ref = "mlKitGenAiSchemaCompiler" }
+litertlm-android = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
 
 # gradle plugin
 android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
