@@ -9,7 +9,7 @@ versionName = "2.4.0"
 apiVersion = "v1"
 
 # android
-agp = "8.9.1"
+agp = "8.12.1"
 coreKtx = "1.15.0"
 lifecycle = "2.8.7"
 activityCompose = "1.10.0"
@@ -23,9 +23,9 @@ playReview = "2.0.2"
 exoPlayer = "1.7.1"
 
 # kotlin
-kotlin = "2.1.10"
+kotlin = "2.3.21"
 kotlinxSerialization = "1.8.0"
-coroutine = "1.10.1"
+coroutine = "1.11.0"
 
 # google
 googleServices = "4.4.2"
@@ -35,16 +35,16 @@ firebaseCloudMessaging = "24.1.1"
 admob = "24.7.0"
 
 # ksp
-ksp = "2.1.10-1.0.29"
+ksp = "2.3.6"
 
 # hilt
-hilt = "2.55"
+hilt = "2.58"
 
 # test
 junit = "4.13.2"
 junitVersion = "1.2.1"
 espressoCore = "3.6.1"
-jetbrainsKotlinJvm = "2.1.0"
+jetbrainsKotlinJvm = "2.3.21"
 material = "1.12.0"
 
 # third-party
@@ -54,6 +54,9 @@ napier = "2.7.1"
 physicsLayout = "0.4.1"
 lottie = "6.5.0"
 coil = "3.2.0"
+mlKitGenAiPrompt = "1.0.0-beta4"
+mlKitGenAiSchemaCompiler = "1.0.0-alpha1"
+litertlm = "0.20.0"
 
 [libraries]
 # androidX
@@ -91,6 +94,8 @@ androidx-media-exoplayer = { group = "androidx.media3", name = "media3-exoplayer
 # kotlin
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 kotlinx-coroutine-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutine" }
+kotlinx-coroutine-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutine" }
+kotlinx-coroutine-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutine" }
 
 # google
 ## hilt
@@ -130,6 +135,9 @@ lottie-compose = { group = "com.airbnb.android", name = "lottie-compose", versio
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 coil-gif = { group = "io.coil-kt.coil3", name = "coil-gif", version.ref = "coil" }
+mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlKitGenAiPrompt" }
+mlkit-genai-schema-compiler = { group = "com.google.mlkit", name = "genai-schema-compiler", version.ref = "mlKitGenAiSchemaCompiler" }
+litertlm-android = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
 
 # gradle plugin
 android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }

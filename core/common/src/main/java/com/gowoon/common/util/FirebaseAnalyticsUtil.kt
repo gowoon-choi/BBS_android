@@ -7,11 +7,18 @@ import com.google.firebase.analytics.analytics
 import io.github.aakira.napier.Napier
 
 object FirebaseAnalyticsUtil {
-    private lateinit var firebaseAnalytics: FirebaseAnalytics
+    // Application 단계(MainActivity의 initialize 전)에서 보내는 이벤트도 있어서 처음 쓸 때 가져온다.
+    private val firebaseAnalytics: FirebaseAnalytics by lazy { Firebase.analytics }
 
     fun initialize() {
         Napier.d("gowoon firebase initialized")
-        firebaseAnalytics = Firebase.analytics
+        firebaseAnalytics
+    }
+
+    /** 사용자 단위로 마지막 값이 남는 속성(예: 기기의 AI 지원 상태) */
+    fun setUserProperty(name: String, value: String?) {
+        Napier.d("gowoon firebase set user property $name=$value")
+        firebaseAnalytics.setUserProperty(name, value)
     }
 
     fun sendEvent(
@@ -36,14 +43,19 @@ object FirebaseAnalyticsUtil {
         sendEvent(trigger, eventName, bundle)
     }
 
+    /** [numbers]는 GA 맞춤 측정항목으로 집계할 수 있도록 Long으로 보낸다. */
     fun sendEvent(
         trigger: EventTrigger,
         eventName: String,
-        params: List<Pair<String, String>>
+        params: List<Pair<String, String>>,
+        numbers: List<Pair<String, Long>> = emptyList()
     ) {
         val bundle = Bundle().apply {
             params.forEach {
                 putString(it.first, it.second)
+            }
+            numbers.forEach {
+                putLong(it.first, it.second)
             }
         }
         sendEvent(trigger, eventName, bundle)

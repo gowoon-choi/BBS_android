@@ -160,7 +160,7 @@ internal fun SettingScreen(
             AdBanner(adView, Modifier.clip(shape = RoundedCornerShape(16.dp)))
             Spacer(Modifier.height(24.dp))
             SettingContent(
-                listOf(
+                listOfNotNull(
                     SettingItem(
                         title = stringResource(R.string.setting_decoration),
                         showReddot = state.newItem,
@@ -187,6 +187,17 @@ internal fun SettingScreen(
                         gaEventName = "setting_apppush",
                         onClick = onClickPush
                     ),
+                    SettingItem(
+                        title = stringResource(R.string.setting_ai_recommend),
+                        toggleState = state.aiRecommendEnabled
+                    ) {
+                        FirebaseAnalyticsUtil.sendEvent(
+                            trigger = FirebaseAnalyticsUtil.EventTrigger.CLICK,
+                            eventName = "setting_ai_recommend",
+                            Pair("state", if (state.aiRecommendEnabled) "off" else "on")
+                        )
+                        viewModel.setEvent(SettingEvent.OnToggleAiRecommend)
+                    }.takeIf { state.showAiRecommendItem },
                     SettingItem(
                         title = stringResource(R.string.setting_notice),
                         showReddot = state.newNotice,

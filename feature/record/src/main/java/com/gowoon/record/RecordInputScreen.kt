@@ -1,10 +1,20 @@
 package com.gowoon.record
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.input.TextFieldState
@@ -16,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -27,6 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gowoon.common.di.FeatureJson
 import com.gowoon.common.util.FirebaseAnalyticsUtil
@@ -41,16 +54,20 @@ import com.gowoon.designsystem.util.noRippleClickable
 import com.gowoon.model.record.Category
 import com.gowoon.model.record.Consumption
 import com.gowoon.model.record.ConsumptionType
+import com.gowoon.model.ondevice.AiRecommendMode
 import com.gowoon.model.record.getTitle
+import com.gowoon.record.component.AiRecommendNotice
 import com.gowoon.record.component.ExitWarningBottomSheet
 import com.gowoon.record.navigation.InputToMainArgumentKey
 import com.gowoon.ui.BBSScaffold
 import com.gowoon.ui.CategoryBackground
+import com.gowoon.ui.component.AiRecommendBadge
 import com.gowoon.ui.component.InputCategoryChip
 import com.gowoon.ui.util.rememberHiltJson
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.serialization.json.Json
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RecordInputScreen(
     viewModel: RecordInputViewModel = hiltViewModel(),
@@ -99,8 +116,35 @@ internal fun RecordInputScreen(
         )
     }
 
+    // 추천 가능 여부 확인 후 바텀시트를 띄우지 않으면 바로 내용 작성을 시작한다.
+    LaunchedEffect(state.entryModeResolved) {
+        if (state.entryModeResolved && !state.showCategoryDialog) {
+            focusRequester.requestFocus()
+        }
+    }
+
+    LaunchedEffect(state.memo) {
+        snapshotFlow { state.memo.text.toString() }.collect {
+            viewModel.setEvent(RecordInputEvent.OnMemoChanged(it))
+        }
+    }
+
+    // 진입 직후(키보드가 아직 안 보이는 상태)에도 한 번 불리지만, 추천은 최소 글자 수 이상에서만 돌아서 영향이 없다.
+    val imeVisible = WindowInsets.isImeVisible
+    LaunchedEffect(imeVisible) {
+        if (!imeVisible) viewModel.setEvent(RecordInputEvent.OnKeyboardClosed)
+    }
+
+    // AICore는 background 앱의 새 요청을 거절하므로 화면이 안 보이는 동안 추천 트리거를 멈춘다.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.setEvent(RecordInputEvent.OnScreenStopped) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.setEvent(RecordInputEvent.OnScreenStarted) }
+
     BBSScaffold(
-        background = { CategoryBackground(state.category) },
+        background = {
+            Crossfade(targetState = state.category, animationSpec = tween(300)) {
+                CategoryBackground(it)
+            }
+        },
         topBar = {
             AppBar(
                 onClickNavigation = {
@@ -176,9 +220,13 @@ internal fun RecordInputScreen(
                 modifier = Modifier.weight(1f),
                 type = state.type,
                 category = state.category,
+                showAiBadge = state.showAiBadge,
+                showDownloadNotice = state.showDownloadNotice,
+                recommendMode = state.recommendMode,
                 memo = state.memo,
                 focusRequester = focusRequester,
                 onClickEdit = { viewModel.setEvent(RecordInputEvent.ShowCategoryDialog(true)) },
+                onClickDownload = { viewModel.setEvent(RecordInputEvent.OnClickDownload) },
                 showToast = { viewModel.showToast(context.getString(com.gowoon.ui.R.string.toast_max_length)) }
             )
             RoundedButton(
@@ -191,6 +239,18 @@ internal fun RecordInputScreen(
 
             ) {
                 state.category?.let { category ->
+                    FirebaseAnalyticsUtil.sendEvent(
+                        trigger = FirebaseAnalyticsUtil.EventTrigger.CLICK,
+                        eventName = "record_done_button",
+                        params = mutableListOf(
+                            Pair("screentype", viewModel.GA4GetScreenType()),
+                            viewModel.GA4GetRecordType()
+                        ).apply {
+                            viewModel.GA4GetCategory()?.let { add(it) }
+                            addAll(viewModel.GA4GetRecommendParams())
+                        },
+                        numbers = viewModel.GA4GetRecommendNumbers()
+                    )
                     onClickDone(
                         InputToMainArgumentKey,
                         json.encodeToString(
@@ -212,9 +272,13 @@ private fun RecordInputContent(
     modifier: Modifier = Modifier,
     type: ConsumptionType,
     category: Category?,
+    showAiBadge: Boolean,
+    showDownloadNotice: Boolean,
+    recommendMode: AiRecommendMode,
     memo: TextFieldState,
     focusRequester: FocusRequester,
     onClickEdit: () -> Unit,
+    onClickDownload: () -> Unit,
     showToast: () -> Unit
 ) {
     Column(
@@ -225,11 +289,13 @@ private fun RecordInputContent(
         Box(Modifier
             .width(192.dp)
             .noRippleClickable { onClickEdit() }) {
-            InputCategoryChip(
+            Crossfade(
                 modifier = Modifier.align(Alignment.Center),
-                type = type,
-                category = category
-            )
+                targetState = category,
+                animationSpec = tween(300)
+            ) {
+                InputCategoryChip(type = type, category = it)
+            }
             Icon(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -238,6 +304,17 @@ private fun RecordInputContent(
                 tint = Color.Unspecified,
                 contentDescription = null
             )
+            androidx.compose.animation.AnimatedVisibility(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset(y = 11.dp)
+                    .zIndex(1f),
+                visible = showAiBadge,
+                enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                exit = fadeOut()
+            ) {
+                AiRecommendBadge()
+            }
         }
         Text(
             text = category?.getTitle(type) ?: "",
@@ -252,5 +329,15 @@ private fun RecordInputContent(
             focusRequester = focusRequester,
             showToast = showToast
         )
+        AnimatedVisibility(
+            visible = showDownloadNotice,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            AiRecommendNotice(
+                mode = recommendMode,
+                onClickDownload = onClickDownload
+            )
+        }
     }
 }

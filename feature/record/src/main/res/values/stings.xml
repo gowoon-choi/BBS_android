@@ -27,6 +27,11 @@
     <string name="incomplete_record_banner_title">%s 소비를 작성하지 않았어요!</string>
     <string name="incomplete_record_banner_description">돌아가기를 누르면 기록할 수 있어요</string>
 
+    <!-- ai recommend -->
+    <string name="ai_recommend_download_message">AI가 카테고리를 골라드려요</string>
+    <string name="ai_recommend_download_button">받고 써보기</string>
+    <string name="ai_recommend_downloading_message">AI 추천을 준비하고 있어요</string>
+
     <!-- component -->
     <!-- checkbox -->
     <string name="no_consumption_message">무소비 했어요</string>

@@ -18,6 +18,10 @@ interface ConfigRepository {
     suspend fun setStarBottleOpenShownMonth(month: Int): Result<Unit>
     suspend fun getFortuneGuideSheetState(): Flow<Result<Boolean>>
     suspend fun setFortuneGuideSheetState(state: Boolean): Result<Unit>
+    suspend fun getAiRecommendEnabled(): Flow<Result<Boolean>>
+    suspend fun setAiRecommendEnabled(enabled: Boolean): Result<Unit>
+    suspend fun getAiRecommendGuideState(): Flow<Result<Boolean>>
+    suspend fun setAiRecommendGuideState(state: Boolean): Result<Unit>
 //    suspend fun getBgmPlayState(): Flow<Result<Boolean>>
 //    suspend fun setBgmPlayState(state: Boolean): Result<Unit>
 }

@@ -52,9 +52,11 @@ import com.gowoon.designsystem.theme.DonmaniTheme
 import com.gowoon.designsystem.util.noRippleClickable
 import com.gowoon.designsystem.util.pxToDp
 import com.gowoon.home.component.FortuneDialog
+import com.gowoon.home.component.AiRecommendGuideBottomSheet
 import com.gowoon.home.component.FortuneGuideBottomSheet
 import com.gowoon.home.component.HomeAppBar
 import com.gowoon.home.component.StarBottleOpenBottomSheet
+import com.gowoon.model.ondevice.AiRecommendMode
 import com.gowoon.model.record.Record
 import com.gowoon.model.reward.BottleType
 import com.gowoon.model.reward.getBottleType
@@ -329,6 +331,49 @@ internal fun HomeScreen(
                 onDismissRequest = { viewModel.setEvent(HomeEvent.HideBottomSheet) },
                 onClickGoToStarBottle = onClickGoToStarBottle
             )
+        }
+
+        HomePopup.AiRecommendGuide -> {
+            state.aiRecommendGuideMode?.let { mode ->
+                val needDownload = mode == AiRecommendMode.DOWNLOADABLE
+                AiRecommendGuideBottomSheet(
+                    mode = mode,
+                    onExpanded = {
+                        FirebaseAnalyticsUtil.sendEvent(
+                            trigger = FirebaseAnalyticsUtil.EventTrigger.VIEW,
+                            eventName = "home_ai_guide_bottomsheet",
+                            Pair("mode", mode.name.lowercase())
+                        )
+                    },
+                    onDismissRequest = {
+                        // 바깥 영역 클릭·드래그·뒤로가기로 닫은 경우. "다음에 할게요" 버튼 클릭과 구분해 남긴다.
+                        FirebaseAnalyticsUtil.sendEvent(
+                            trigger = FirebaseAnalyticsUtil.EventTrigger.CLICK,
+                            eventName = "home_ai_guide_dismiss"
+                        )
+                        viewModel.setEvent(HomeEvent.HideAiRecommendGuide(startDownload = false, toastMessage = null))
+                    },
+                    onClickPositive = {
+                        FirebaseAnalyticsUtil.sendEvent(
+                            trigger = FirebaseAnalyticsUtil.EventTrigger.CLICK,
+                            eventName = if (needDownload) "home_ai_guide_download_button" else "home_ai_guide_confirm_button"
+                        )
+                        viewModel.setEvent(
+                            HomeEvent.HideAiRecommendGuide(
+                                startDownload = needDownload,
+                                toastMessage = if (needDownload) context.getString(R.string.ai_recommend_download_toast_message) else null
+                            )
+                        )
+                    },
+                    onClickNegative = {
+                        FirebaseAnalyticsUtil.sendEvent(
+                            trigger = FirebaseAnalyticsUtil.EventTrigger.CLICK,
+                            eventName = "home_ai_guide_later_button"
+                        )
+                        viewModel.setEvent(HomeEvent.HideAiRecommendGuide(startDownload = false, toastMessage = null))
+                    }
+                )
+            }
         }
 
         HomePopup.FortuneGuide -> {

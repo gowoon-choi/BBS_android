@@ -17,6 +17,11 @@ import com.gowoon.domain.usecase.config.ShowFortuneGuideBottomSheetUseCase
 import com.gowoon.domain.usecase.config.ShowStarBottleOpenSheetUseCase
 import com.gowoon.domain.usecase.config.ShowYesterdayTooltipUseCase
 import com.gowoon.domain.usecase.fortune.ReadFortuneUseCase
+import com.gowoon.domain.usecase.ondevice.GetAiRecommendModeUseCase
+import com.gowoon.domain.usecase.ondevice.HideAiRecommendGuideUseCase
+import com.gowoon.domain.usecase.ondevice.RefreshOnDeviceAiStatusUseCase
+import com.gowoon.domain.usecase.ondevice.ShowAiRecommendGuideUseCase
+import com.gowoon.domain.usecase.ondevice.StartOnDeviceAiDownloadUseCase
 import com.gowoon.domain.usecase.fortune.ShowFortuneUseCase
 import com.gowoon.domain.usecase.record.GetRecordListUseCase
 import com.gowoon.domain.usecase.reward.GetRewardReceivedTooltipStateUseCase
@@ -26,11 +31,13 @@ import com.gowoon.domain.usecase.user.GetUserNicknameUseCase
 import com.gowoon.home.navigation.HomeNavigationRoute
 import com.gowoon.model.common.BBSState
 import com.gowoon.model.fortune.Fortune
+import com.gowoon.model.ondevice.AiRecommendMode
 import com.gowoon.model.record.Record
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.aakira.napier.Napier
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -53,7 +60,12 @@ class HomeViewModel @Inject constructor(
     private val showFortuneGuideBottomSheetUseCase: ShowFortuneGuideBottomSheetUseCase,
     private val hideFortuneGuideBottomSheetUseCase: HideFortuneGuideBottomSheetUseCase,
     private val showFortuneUseCase: ShowFortuneUseCase,
-    private val readFortuneUseCase: ReadFortuneUseCase
+    private val readFortuneUseCase: ReadFortuneUseCase,
+    private val refreshOnDeviceAiStatusUseCase: RefreshOnDeviceAiStatusUseCase,
+    private val getAiRecommendModeUseCase: GetAiRecommendModeUseCase,
+    private val showAiRecommendGuideUseCase: ShowAiRecommendGuideUseCase,
+    private val hideAiRecommendGuideUseCase: HideAiRecommendGuideUseCase,
+    private val startOnDeviceAiDownloadUseCase: StartOnDeviceAiDownloadUseCase
 //    private val getBgmStateUseCase: GetBgmStateUseCase
 ) : BaseViewModel<HomeState, HomeEvent, HomeEffect>() {
     private val _referrer =
@@ -66,6 +78,9 @@ class HomeViewModel @Inject constructor(
 
     private val isTodayExpenseExistFromRoute =
         savedStateHandle.toRoute<HomeNavigationRoute>().isTodayExpenseExist
+
+    // AI 추천 안내는 한 번 노출이 결정되면 닫힐 때까지 그 상태(버튼 구성)를 유지한다.
+    private var aiRecommendGuideHandled = false
 
     override fun createInitialState(): HomeState {
         return HomeState()
@@ -97,6 +112,18 @@ class HomeViewModel @Inject constructor(
 
             is HomeEvent.HideFortuneGuideBottomSheet -> {
                 hideFortuneGuideSheet()
+            }
+
+            is HomeEvent.HideAiRecommendGuide -> {
+                // 버튼이나 닫기 제스처로 직접 닫았을 때만 본 것으로 보고 다시 안 보기를 저장한다.
+                // 시트가 떠 있는 채로 앱이 종료되면 저장하지 않아 다음 실행에 다시 뜬다.
+                hideAiRecommendGuide()
+                aiRecommendGuideHandled = true
+                setState(currentState.copy(aiRecommendGuideMode = null))
+                if (event.startDownload) {
+                    startOnDeviceAiDownloadUseCase()
+                    event.toastMessage?.let { setEffect(HomeEffect.ShowToast(it)) }
+                }
             }
 
             is HomeEvent.UpdateRewardTooltipState -> {
@@ -222,6 +249,15 @@ class HomeViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            refreshOnDeviceAiStatusUseCase()
+            combine(showAiRecommendGuideUseCase(), getAiRecommendModeUseCase()) { show, mode ->
+                if ((show as? Result.Success)?.data == true && mode != AiRecommendMode.DISABLED) mode else null
+            }.collect { mode ->
+                if (aiRecommendGuideHandled || currentState.aiRecommendGuideMode != null) return@collect
+                mode?.let { setState(currentState.copy(aiRecommendGuideMode = it)) }
+            }
+        }
+        viewModelScope.launch {
             showFortuneUseCase().stateIn(this).collect {
                 when (val result = it) {
                     is Result.Success -> {
@@ -272,6 +308,14 @@ class HomeViewModel @Inject constructor(
     private fun hideSheet() {
         viewModelScope.launch {
             if (hideStarBottleOpenSheetUseCase() is Result.Error) {
+                // TODO error handling
+            }
+        }
+    }
+
+    private fun hideAiRecommendGuide() {
+        viewModelScope.launch {
+            if (hideAiRecommendGuideUseCase() is Result.Error) {
                 // TODO error handling
             }
         }
@@ -336,6 +380,7 @@ data class HomeState(
     val showBottomSheet: Boolean = false,
     val showRewardTooltip: Boolean = false,
     val showFortuneGuideBottomSheet: Boolean = false,
+    val aiRecommendGuideMode: AiRecommendMode? = null,
     val storedState: String? = null,
     val fortuneData: Fortune? = null,
     val showFortuneDialog: Boolean = false,
@@ -345,6 +390,7 @@ data class HomeState(
     val currentPopup: HomePopup?
         get() = when {
             showBottomSheet && bbsState.records.isEmpty() -> HomePopup.StarBottleOpen
+            aiRecommendGuideMode != null && aiRecommendGuideMode != AiRecommendMode.DISABLED -> HomePopup.AiRecommendGuide
             showFortuneGuideBottomSheet -> HomePopup.FortuneGuide
             showFortuneDialog && fortuneData != null -> HomePopup.FortuneDialog
             else -> null
@@ -353,6 +399,7 @@ data class HomeState(
 
 enum class HomePopup {
     StarBottleOpen, // 새로운 달 안내
+    AiRecommendGuide, // AI 카테고리 추천 안내
     FortuneGuide, // 운세 안내
     FortuneDialog // 오늘의 운세
 }
@@ -362,6 +409,7 @@ sealed interface HomeEvent : UiEvent {
     data class OnAddRecord(val newRecord: Record?, val recordAdded: Boolean) : HomeEvent
     data object HideBottomSheet : HomeEvent
     data object HideFortuneGuideBottomSheet : HomeEvent
+    data class HideAiRecommendGuide(val startDownload: Boolean, val toastMessage: String?) : HomeEvent
     data class UpdateRewardTooltipState(val state: Boolean) : HomeEvent
     data class UpdateDecorationState(val changed: String, val message: String) : HomeEvent
     data class HideFortuneDialog(val toastMessage: String) : HomeEvent

@@ -1,10 +1,12 @@
 package com.gowoon.data.di
 
+import com.gowoon.data.repository.CategoryRecommendRepositoryImpl
 import com.gowoon.data.repository.ConfigRepositoryImpl
 import com.gowoon.data.repository.FortuneRepositoryImpl
 import com.gowoon.data.repository.RecordRepositoryImpl
 import com.gowoon.data.repository.RewardRepositoryImpl
 import com.gowoon.data.repository.UserRepositoryImpl
+import com.gowoon.domain.repository.CategoryRecommendRepository
 import com.gowoon.domain.repository.ConfigRepository
 import com.gowoon.domain.repository.FortuneRepository
 import com.gowoon.domain.repository.RecordRepository
@@ -32,4 +34,7 @@ internal interface RepositoryModule {
 
     @Binds
     fun bindFortuneRepository(fortuneRepositoryImpl: FortuneRepositoryImpl): FortuneRepository
+
+    @Binds
+    fun bindCategoryRecommendRepository(categoryRecommendRepositoryImpl: CategoryRecommendRepositoryImpl): CategoryRecommendRepository
 }
