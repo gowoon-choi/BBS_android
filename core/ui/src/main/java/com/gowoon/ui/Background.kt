@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -24,18 +25,27 @@ import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieCompositionSpec
 import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.rememberLottieComposition
+import com.gowoon.designsystem.component.Tooltip
+import com.gowoon.designsystem.component.TooltipCaretAlignment
+import com.gowoon.designsystem.component.TooltipDirection
 import com.gowoon.designsystem.theme.DonmaniTheme
+import com.gowoon.designsystem.util.noRippleClickable
 import com.gowoon.designsystem.util.pxToDp
 import com.gowoon.model.record.Category
 import com.gowoon.model.reward.BottleType
@@ -46,6 +56,7 @@ import com.gowoon.model.reward.getDecorationAnimation
 import com.gowoon.model.reward.getDecorationPosition
 import com.gowoon.ui.component.StarBottleMode
 import com.gowoon.ui.util.getColor
+import com.gowoon.designsystem.R as DesignR
 
 enum class BGMode { DEFAULT, SPECIAL }
 
@@ -123,9 +134,34 @@ fun Decoration(
     targetRect: Rect,
     decoration: Gift?,
     starBottleMode: StarBottleMode = StarBottleMode.Default,
-    bottleType: BottleType
+    bottleType: BottleType,
+    onClickDecoration: (() -> Unit)? = null
 ) {
     decoration?.let {
+        val topCenterX = targetRect.topCenter.x.pxToDp()
+        val topCenterY = targetRect.topCenter.y.pxToDp()
+
+        fun aboveBottleOffset(starBottleMode: StarBottleMode) = run {
+            val default = when (bottleType) {
+                BottleType.DEFAULT -> Pair(50.dp, (-15).dp)
+                BottleType.CIRCLE -> Pair(0.dp, 0.dp)
+                BottleType.HEART -> Pair(60.dp, 20.dp)
+            }
+            val additional = if (starBottleMode == StarBottleMode.Default) {
+                when (bottleType) {
+                    BottleType.DEFAULT -> Pair(20.dp, -5.dp)
+                    BottleType.CIRCLE -> Pair(0.dp, 10.dp)
+                    BottleType.HEART -> Pair(20.dp, 18.dp)
+                }
+            } else {
+                Pair(0.dp, 0.dp)
+            }
+            Pair(
+                topCenterX - 40.dp + default.first + additional.first,
+                topCenterY - 40.dp + default.second + additional.second
+            )
+        }
+
         val decorationOffset = when (getDecorationPosition(it.id)) {
             DecorationPosition.TOP_START -> {
                 when (starBottleMode) {
@@ -150,7 +186,7 @@ fun Decoration(
                     StarBottleMode.Default -> {
                         Pair(
                             targetRect.bottomRight.x.pxToDp() - 70.dp,
-                            targetRect.bottomRight.y.pxToDp()
+                            targetRect.bottomRight.y.pxToDp() - 10.dp
                         )
                     }
 
@@ -164,26 +200,26 @@ fun Decoration(
             }
 
             DecorationPosition.ABOVE_BOTTLE -> {
-                val default = when (bottleType) {
-                    BottleType.DEFAULT -> Pair(50.dp, (-15).dp)
-                    BottleType.CIRCLE -> Pair(0.dp, 0.dp)
-                    BottleType.HEART -> Pair(60.dp, 20.dp)
-                }
-                val additional = if (starBottleMode == StarBottleMode.Default) {
-                    when (bottleType) {
-                        BottleType.DEFAULT -> Pair(20.dp, -5.dp)
-                        BottleType.CIRCLE -> Pair(0.dp, 10.dp)
-                        BottleType.HEART -> Pair(20.dp, 18.dp)
-                    }
-                } else {
-                    Pair(0.dp, 0.dp)
-                }
-                Pair(
-                    targetRect.topCenter.x.pxToDp() - 40.dp + default.first + additional.first,
-                    targetRect.topCenter.y.pxToDp() - 40.dp + default.second + additional.second
-                )
+                aboveBottleOffset(starBottleMode)
             }
         }
+        val fortuneCtaOffset = aboveBottleOffset(StarBottleMode.Default)
+        val showFortuneCta =
+            !it.hidden && starBottleMode == StarBottleMode.Default && onClickDecoration != null
+        val showHiddenFortuneCta =
+            it.hidden && starBottleMode == StarBottleMode.Default && onClickDecoration != null
+        val fortuneTooltipAnchor = if (it.hidden) {
+            Pair(
+                decorationOffset.first + 50.dp,
+                decorationOffset.second + 20.dp
+            )
+        } else {
+            Pair(
+                fortuneCtaOffset.first + 48.dp,
+                fortuneCtaOffset.second + 20.dp
+            )
+        }
+        var fortuneTooltipWidth by remember { mutableStateOf(0) }
         val animationOffset by rememberInfiniteTransition().animateFloat(
             initialValue = 0f,
             targetValue = 12f,
@@ -211,6 +247,19 @@ fun Decoration(
             DecorationAnimation.NONE -> Modifier
         }
         Box(modifier.fillMaxSize()) {
+            if (showFortuneCta) {
+                AsyncImage(
+                    modifier = Modifier
+                        .offset(
+                            x = fortuneCtaOffset.first,
+                            y = fortuneCtaOffset.second
+                        )
+                        .width(96.dp)
+                        .noRippleClickable(onClickDecoration),
+                    model = DesignR.drawable.fortune_tobby_cta,
+                    contentDescription = null
+                )
+            }
             AsyncImage(
                 modifier = Modifier
                     .offset(
@@ -218,10 +267,33 @@ fun Decoration(
                         y = decorationOffset.second
                     )
                     .then(animatedModifier)
-                    .size(if (it.hidden && starBottleMode == StarBottleMode.Default) 100.dp else 80.dp),
+                    .size(if (it.hidden && starBottleMode == StarBottleMode.Default) 100.dp else 80.dp)
+                    .then(
+                        if (it.hidden && onClickDecoration != null) {
+                            Modifier.noRippleClickable(onClickDecoration)
+                        } else Modifier
+                    ),
                 model = it.resourceUrl,
                 contentDescription = null
             )
+            if (showFortuneCta || showHiddenFortuneCta) {
+                Tooltip(
+                    modifier = Modifier
+                        .offset(
+                            x = fortuneTooltipAnchor.first - (fortuneTooltipWidth / 2).pxToDp(),
+                            y = fortuneTooltipAnchor.second - 44.dp
+                        )
+                        .onSizeChanged { size -> fortuneTooltipWidth = size.width },
+                    direction = TooltipDirection.TopOf,
+                    caretAlignment = TooltipCaretAlignment.Center,
+                    backgroundColor = DonmaniTheme.colors.Green50,
+                    showCloseButton = false,
+                    verticalPadding = 3.dp,
+                    horizontalPadding = 5.dp,
+                    cornerRadius = 6.dp,
+                    message = stringResource(R.string.fortune_tooltip_message)
+                ) { }
+            }
         }
     }
 }
